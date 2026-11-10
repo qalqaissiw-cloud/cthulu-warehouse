@@ -2374,9 +2374,10 @@ class SynergyApp(tk.Tk):
         left, left_i = self._card(page)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         head = self._section_head(left_i, "Stock list")
+        self._text_action(head, "Export Excel…", self._export_inventory)
         add_btn = self._mini_chip(head, "Add SKU", self._prompt_add_sku, primary=True)
         add_btn.pack_forget()
-        add_btn.pack(side=tk.RIGHT)
+        add_btn.pack(side=tk.RIGHT, padx=(0, 4))
 
         strip = self._filter_strip(left_i)
         search_col = tk.Frame(strip, bg=C["bg"])
@@ -3558,6 +3559,34 @@ class SynergyApp(tk.Tk):
             out = self.store.export_daily_report(Path(path), day)
             self.status_var.set(f"Report saved · {out.name}")
             messagebox.showinfo(APP_TITLE, f"Report saved:\n{out}", parent=self)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Export failed:\n{exc}", parent=self)
+
+    def _export_inventory(self) -> None:
+        """Save the full stock list to Excel (sync-compatible columns)."""
+        if not self.store:
+            return
+        stamp = datetime.now().strftime("%Y-%m-%d")
+        path = filedialog.asksaveasfilename(
+            title=f"{APP_TITLE} — export inventory",
+            defaultextension=".xlsx",
+            filetypes=[("Excel workbooks", "*.xlsx"), ("All files", "*.*")],
+            initialfile=f"Synergy-inventory-{stamp}.xlsx",
+            initialdir=str(Path.home() / "Downloads"),
+            parent=self,
+        )
+        if not path:
+            return
+        try:
+            out = self.store.export_inventory(Path(path))
+            n = self.store.item_count()
+            self.status_var.set(f"Inventory exported · {n} SKU(s) · {out.name}")
+            messagebox.showinfo(
+                APP_TITLE,
+                f"Exported {n} SKU(s) to:\n{out}\n\n"
+                "Columns match the seed workbook, so you can Sync this file later.",
+                parent=self,
+            )
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, f"Export failed:\n{exc}", parent=self)
 

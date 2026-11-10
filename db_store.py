@@ -833,6 +833,102 @@ class WarehouseStore:
         wb.save(path)
         return path
 
+    def export_inventory(self, path: Path) -> Path:
+        """Export full stock list to Excel (seed-compatible headers for Sync)."""
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+
+        path = Path(path)
+        items = self.list_all()
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Inventory"
+        headers = [
+            "Sys SKU",
+            "SKU 1",
+            "SKU 2",
+            "Description (English)",
+            "Description (Arabic)",
+            "Location",
+            "Type",
+            "Opening Qty (Confirmed Sheet Qty)",
+            "Unit Cost",
+            "Selling Price (Incl.)",
+            "Minimum Stock",
+            "Alert",
+        ]
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+
+        for i in items:
+            if i.qty_on_hand <= 0:
+                alert = "ZERO"
+            elif i.qty_on_hand <= i.min_stock:
+                alert = "BELOW MIN"
+            elif i.qty_on_hand <= i.min_stock + NEAR_MIN_WITHIN:
+                alert = "NEAR MIN"
+            else:
+                alert = ""
+            ws.append(
+                [
+                    i.sys_sku,
+                    i.sku,
+                    i.sku_alt,
+                    i.description,
+                    i.description_ar,
+                    i.location,
+                    i.item_type,
+                    i.qty_on_hand,
+                    i.cost,
+                    i.selling_price,
+                    i.min_stock,
+                    alert,
+                ]
+            )
+
+        # Low-stock sheet for a quick filter view
+        wl = wb.create_sheet("Low Stock")
+        wl.append(
+            [
+                "Sys SKU",
+                "SKU 1",
+                "Description (English)",
+                "On hand",
+                "Minimum Stock",
+                "Location",
+                "Type",
+                "Alert",
+            ]
+        )
+        for cell in wl[1]:
+            cell.font = Font(bold=True)
+        for i in items:
+            if i.qty_on_hand > i.min_stock + NEAR_MIN_WITHIN:
+                continue
+            if i.qty_on_hand <= 0:
+                alert = "ZERO"
+            elif i.qty_on_hand <= i.min_stock:
+                alert = "BELOW MIN"
+            else:
+                alert = "NEAR MIN"
+            wl.append(
+                [
+                    i.sys_sku,
+                    i.sku,
+                    i.description,
+                    i.qty_on_hand,
+                    i.min_stock,
+                    i.location,
+                    i.item_type,
+                    alert,
+                ]
+            )
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(path)
+        return path
+
     def dashboard_stats(self) -> DashboardStats:
         assert self._conn is not None
         items = self._conn.execute(
