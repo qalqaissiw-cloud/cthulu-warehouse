@@ -62,32 +62,44 @@ def clean() -> None:
             path.unlink()
 
 
-def obfuscate() -> Path:
-    """Encrypt/obfuscate Python sources into build/obf."""
+def obfuscate() -> Path | None:
+    """Encrypt/obfuscate Python sources into build/obf.
+
+    Returns None if PyArmor cannot run (common with trial license size limits)
+    so the caller can fall back to packaging plain sources with PyInstaller.
+    """
     if OBF.exists():
         shutil.rmtree(OBF)
     OBF.mkdir(parents=True, exist_ok=True)
 
-    # Note: PyArmor trial rejects --mix-str on this project size; obfuscation
-    # still encrypts bytecode so plain source is not shipped in the binary.
-    run(
-        [
-            sys.executable,
-            "-m",
-            "pyarmor.cli",
-            "gen",
-            "-O",
-            str(OBF),
-            "--obf-code",
-            "1",
-            str(ROOT / "app.py"),
-            str(ROOT / "db_store.py"),
-        ]
-    )
+    # Note: PyArmor trial rejects --mix-str / large scripts; obfuscation still
+    # encrypts bytecode when licensed so plain source is not shipped.
+    try:
+        run(
+            [
+                sys.executable,
+                "-m",
+                "pyarmor.cli",
+                "gen",
+                "-O",
+                str(OBF),
+                "--obf-code",
+                "1",
+                str(ROOT / "app.py"),
+                str(ROOT / "db_store.py"),
+            ]
+        )
+    except subprocess.CalledProcessError as exc:
+        print(
+            f"PyArmor obfuscation failed ({exc}); "
+            "falling back to PyInstaller-only package (no plain .py next to the EXE)."
+        )
+        return None
 
     matches = list(OBF.rglob("app.py"))
     if not matches:
-        raise SystemExit("Obfuscation failed: app.py not found in output.")
+        print("PyArmor produced no app.py; falling back to plain packaging.")
+        return None
     return matches[0]
 
 
@@ -206,11 +218,13 @@ def main() -> int:
     clean()
 
     if args.skip_obfuscate:
-        print("Packaging plain sources (not encrypted)...")
+        print("Packaging sources with PyInstaller (PyArmor skipped)...")
         entry = ROOT / "app.py"
     else:
         print("Encrypting / obfuscating Python sources with PyArmor...")
-        entry = obfuscate()
+        entry = obfuscate() or ROOT / "app.py"
+        if entry == ROOT / "app.py":
+            print("Using plain sources for packaging (warehouse DB remains AES-GCM encrypted).")
 
     print("Packaging standalone binary with PyInstaller...")
     built = package(entry, onefile=not args.onedir)
