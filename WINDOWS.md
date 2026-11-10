@@ -18,12 +18,12 @@ Outputs:
 | `dist\SynergyWarehouse.exe` | Encrypted standalone app |
 | `dist\windows-release\` | Ready-to-copy folder |
 | `dist\SynergyWarehouse-Windows.zip` | ZIP for USB / share |
-| `dist\installer\SynergyWarehouse-Setup-1.2.1.exe` | Windows installer (if Inno Setup present) |
+| `dist\installer\SynergyWarehouse-Setup-1.2.2.exe` | Windows installer (if Inno Setup present) |
 
 ## Install on the test device
 
 ### Option A — Setup.exe (preferred)
-Run `SynergyWarehouse-Setup-1.2.1.exe` → installs under Program Files (or per-user) and offers a desktop shortcut.
+Run `SynergyWarehouse-Setup-1.2.2.exe` → installs under Program Files (or per-user) and offers a desktop shortcut.
 
 ### Option B — Portable PowerShell install
 From the unzipped release folder:

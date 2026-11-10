@@ -1622,6 +1622,58 @@ class SynergyApp(tk.Tk):
         btn.bind("<Leave>", lambda _e: btn.configure(fg=C["blue"]))
         return btn
 
+    def _attach_export_dropdown(
+        self,
+        parent: tk.Misc,
+        *,
+        bg: str | None = None,
+        pack_side: str = tk.RIGHT,
+    ) -> tk.Label:
+        """Export ▾ menu: inventory workbook + daily movement report."""
+        surface = bg or C["surface"]
+        btn = tk.Label(
+            parent,
+            text="Export ▾",
+            font=(self.font_ui, 10),
+            fg=C["blue"],
+            bg=surface,
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        )
+        btn.pack(side=pack_side)
+
+        menu = tk.Menu(
+            self,
+            tearoff=0,
+            font=(self.font_ui, 10),
+            bg=C["surface"],
+            fg=C["ink"],
+            activebackground=C["surface_2"],
+            activeforeground=C["blue"],
+            bd=0,
+            relief="flat",
+        )
+        menu.add_command(
+            label="Inventory workbook…",
+            command=self._export_inventory,
+        )
+        menu.add_command(
+            label="Daily movement report…",
+            command=self._export_daily_report_from_context,
+        )
+
+        def _open(_event=None) -> None:
+            try:
+                menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+            finally:
+                menu.grab_release()
+
+        btn.bind("<Button-1>", _open)
+        btn.bind("<Enter>", lambda _e: btn.configure(fg=C["blue_hover"]))
+        btn.bind("<Leave>", lambda _e: btn.configure(fg=C["blue"]))
+        return btn
+
     def _mini_chip(self, parent: tk.Misc, text: str, command, *, primary: bool = False) -> tk.Label:
         """Compact chip used in filter strips (matches Movement overview)."""
         btn = tk.Label(
@@ -1838,6 +1890,18 @@ class SynergyApp(tk.Tk):
             "net": tk.StringVar(value="—"),
             "events": tk.StringVar(value="—"),
         }
+
+        # Page chrome — export menu lives here so both inventory + daily are one click away
+        dash_head = tk.Frame(body, bg=C["bg"])
+        dash_head.pack(fill=tk.X, padx=2, pady=(0, 10))
+        tk.Label(
+            dash_head,
+            text="Overview",
+            font=(self.font_ui, 12, "bold"),
+            fg=C["ink"],
+            bg=C["bg"],
+        ).pack(side=tk.LEFT)
+        self._attach_export_dropdown(dash_head, bg=C["bg"])
 
         # KPI strip
         self.dash_cards = tk.Frame(body, bg=C["bg"])
@@ -2374,10 +2438,10 @@ class SynergyApp(tk.Tk):
         left, left_i = self._card(page)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         head = self._section_head(left_i, "Stock list")
-        self._text_action(head, "Export Excel…", self._export_inventory)
         add_btn = self._mini_chip(head, "Add SKU", self._prompt_add_sku, primary=True)
         add_btn.pack_forget()
         add_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        self._attach_export_dropdown(head)
 
         strip = self._filter_strip(left_i)
         search_col = tk.Frame(strip, bg=C["bg"])
@@ -2490,8 +2554,8 @@ class SynergyApp(tk.Tk):
         bar, bar_i = self._card(page)
         bar.pack(fill=tk.X, pady=(0, 10))
         head = self._section_head(bar_i, "Daily stock movements", status_var=self.report_summary_var)
-        self._text_action(head, "Export Excel…", self._export_daily_report)
         self._text_action(head, "Refresh", self._reload_reports)
+        self._attach_export_dropdown(head)
 
         strip = self._filter_strip(bar_i)
         date_col = tk.Frame(strip, bg=C["bg"])
@@ -3538,12 +3602,37 @@ class SynergyApp(tk.Tk):
             )
         self.status_var.set(f"Reports · {day}")
 
-    def _export_daily_report(self) -> None:
+    def _export_daily_report_from_context(self) -> None:
+        """Daily export using the active page's date (dashboard / reports / today)."""
+        if not self.store:
+            return
+        current = self.mode.get()
+        try:
+            if current == "Dashboard":
+                period = self.dash_period.get()
+                if period == "all":
+                    day = date.today().isoformat()
+                else:
+                    day = self._parse_dash_date()
+            elif current == "Reports":
+                day = self._parse_report_date()
+            else:
+                day = date.today().isoformat()
+        except InventoryError as exc:
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
+            return
+        self._export_daily_report(day=day)
+
+    def _export_daily_report(self, day: str | None = None) -> None:
         if not self.store:
             return
         try:
-            day = self._parse_report_date()
-        except InventoryError as exc:
+            if day is None:
+                day = self._parse_report_date()
+            else:
+                day = str(day).strip()[:10]
+                datetime.strptime(day, "%Y-%m-%d")
+        except (InventoryError, ValueError) as exc:
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
         path = filedialog.asksaveasfilename(
@@ -3551,6 +3640,7 @@ class SynergyApp(tk.Tk):
             defaultextension=".xlsx",
             filetypes=[("Excel workbooks", "*.xlsx"), ("All files", "*.*")],
             initialfile=f"Synergy-report-{day}.xlsx",
+            initialdir=str(Path.home() / "Downloads"),
             parent=self,
         )
         if not path:
