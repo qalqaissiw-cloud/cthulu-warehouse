@@ -30,10 +30,35 @@ from db_store import (
     stock_alert_level,
 )
 
-# Quiet maker's mark — decode only; keep out of obvious UI chrome.
-# Created by Qais Alqaissi
-_MAKER_MARK = base64.b64decode(b"UWFpcyBBbHFhaXNzaQ==").decode("utf-8")
-_MAKER_SIGN = " · ".join(("synergy.auto.warehouse", "inv.system", _MAKER_MARK.lower().replace(" ", ".")))
+# Authorship watermark only — never rendered in normal UI chrome.
+# Decode locally if you need to prove who built this (e.g. portfolio / CV).
+def _decode_mark(blob: bytes, key: int = 0x5A) -> str:
+    return bytes(b ^ key for b in blob).decode("utf-8")
+
+
+# XOR'd payload (key 0x5A) — not plain text in the source tree.
+_MAKER_MARK = _decode_mark(
+    bytes(
+        [
+            11,
+            59,
+            51,
+            41,
+            122,
+            27,
+            54,
+            43,
+            59,
+            51,
+            41,
+            41,
+            51,
+        ]
+    )
+)
+_MAKER_SIGN = " · ".join(
+    ("synergy.auto.warehouse", "inv.system", _MAKER_MARK.lower().replace(" ", "."))
+)
 
 APP_BRAND = "Synergy"
 APP_TITLE = "Synergy Auto Warehouse Inv System"
@@ -403,6 +428,10 @@ class SynergyApp(tk.Tk):
         self._selected_sys_sku: str | None = None
         self._anim_jobs: dict[str, str] = {}
         self._scroll_targets: list[tk.Misc] = []
+        self._loading_visible = False
+        self._loading_angle = 0
+        self._loading_token = 0
+        self._page_switch_token = 0
 
         self._style_ttk()
         self._build_shell()
@@ -626,8 +655,108 @@ class SynergyApp(tk.Tk):
 
         run(0)
 
+    def _build_loading_overlay(self) -> None:
+        """Centered spinner overlay shown while switching pages."""
+        self._loading = tk.Frame(self.content_host, bg=C["bg"])
+        card = tk.Frame(
+            self._loading,
+            bg=C["surface"],
+            highlightbackground=C["line"],
+            highlightthickness=1,
+            padx=28,
+            pady=22,
+        )
+        card.place(relx=0.5, rely=0.42, anchor="center")
+        self._loading_canvas = tk.Canvas(
+            card,
+            width=52,
+            height=52,
+            bg=C["surface"],
+            highlightthickness=0,
+            bd=0,
+        )
+        self._loading_canvas.pack()
+        self._loading_title = tk.StringVar(value="Loading")
+        tk.Label(
+            card,
+            textvariable=self._loading_title,
+            font=(self.font_ui, 12, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(pady=(12, 2))
+        self._loading_hint = tk.StringVar(value="Preparing page…")
+        tk.Label(
+            card,
+            textvariable=self._loading_hint,
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["surface"],
+        ).pack()
+
+    def _show_page_loading(self, page_name: str) -> int:
+        self._loading_token += 1
+        token = self._loading_token
+        self._loading_title.set(page_name)
+        self._loading_hint.set("Preparing page…")
+        self._loading_visible = True
+        self._loading_angle = 0
+        try:
+            self._loading.place(relx=0, rely=0, relwidth=1, relheight=1)
+            self._loading.lift()
+        except tk.TclError:
+            return token
+        self._spin_page_loader()
+        return token
+
+    def _spin_page_loader(self) -> None:
+        if not self._loading_visible:
+            return
+        canvas = getattr(self, "_loading_canvas", None)
+        if canvas is None:
+            return
+        canvas.delete("all")
+        # Soft track + sweeping arc
+        canvas.create_oval(8, 8, 44, 44, outline=C["line"], width=3)
+        extent = 110
+        canvas.create_arc(
+            8,
+            8,
+            44,
+            44,
+            start=self._loading_angle,
+            extent=extent,
+            style=tk.ARC,
+            outline=C["blue"],
+            width=3,
+        )
+        # trailing softer arc for depth
+        canvas.create_arc(
+            8,
+            8,
+            44,
+            44,
+            start=(self._loading_angle + extent) % 360,
+            extent=40,
+            style=tk.ARC,
+            outline=C["blue_soft"],
+            width=3,
+        )
+        self._loading_angle = (self._loading_angle + 16) % 360
+        self._cancel_anim("page_loader")
+        self._anim_jobs["page_loader"] = self.after(22, self._spin_page_loader)
+
+    def _hide_page_loading(self, token: int | None = None) -> None:
+        if token is not None and token != self._loading_token:
+            return
+        self._loading_visible = False
+        self._cancel_anim("page_loader")
+        try:
+            self._loading.place_forget()
+        except tk.TclError:
+            pass
+
     def _animate_page_switch(self, page: tk.Frame) -> None:
-        # Soft, slower wash so mode changes don't feel sudden
+        # Soft wash under the loading overlay
         try:
             start = page.cget("bg") or C["bg"]
         except tk.TclError:
@@ -647,8 +776,8 @@ class SynergyApp(tk.Tk):
                 apply,
                 mid,
                 rest,
-                steps=28,
-                delay_ms=24,
+                steps=22,
+                delay_ms=20,
                 ease=_ease_in_out,
             )
 
@@ -658,8 +787,8 @@ class SynergyApp(tk.Tk):
             apply,
             start,
             mid,
-            steps=18,
-            delay_ms=22,
+            steps=14,
+            delay_ms=18,
             ease=_ease_in_out,
             on_done=go_rest,
         )
@@ -849,7 +978,7 @@ class SynergyApp(tk.Tk):
             anchor="w",
         ).pack(anchor="w", pady=(2, 0))
 
-        # Global scan strip (hidden on Inventory — table search is enough there)
+        # Global scan strip (hidden on Inventory / Reports — search there is enough)
         self.scan_bar = tk.Frame(main, bg=C["bg"], padx=28)
         self.scan_bar.pack(fill=tk.X, pady=(0, 8))
         self.scan_card = tk.Frame(
@@ -859,34 +988,38 @@ class SynergyApp(tk.Tk):
             highlightthickness=1,
         )
         self.scan_card.pack(fill=tk.X)
+        # Soft accent like other cards
+        tk.Frame(self.scan_card, bg=C["blue_soft"], height=3).pack(fill=tk.X)
         scan_inner = tk.Frame(self.scan_card, bg=C["surface"], padx=16, pady=12)
         scan_inner.pack(fill=tk.X)
+        scan_head = tk.Frame(scan_inner, bg=C["surface"])
+        scan_head.pack(fill=tk.X)
         tk.Label(
-            scan_inner,
+            scan_head,
             text="Scan",
+            font=(self.font_ui, 12, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            scan_head,
+            text="Sys SKU  ·  LOC:shelf  ·  scanner sends Enter",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=C["surface"],
-        ).pack(anchor="w")
+        ).pack(side=tk.LEFT, padx=(10, 0))
         self.scan_entry = tk.Entry(
             scan_inner,
             font=(self.font_mono, 15),
-            bg=C["surface"],
+            bg=C["bg"],
             fg=C["ink"],
             relief="flat",
-            highlightthickness=2,
+            highlightthickness=1,
             highlightbackground=C["line"],
             highlightcolor=C["blue"],
             insertbackground=C["blue"],
         )
-        self.scan_entry.pack(fill=tk.X, pady=(6, 0), ipady=8)
-        tk.Label(
-            scan_inner,
-            text="Sys SKU barcode  ·  location or LOC:A9-7-3  ·  scanner presses Enter",
-            font=(self.font_ui, 9),
-            fg=C["muted"],
-            bg=C["surface"],
-        ).pack(anchor="w", pady=(6, 0))
+        self.scan_entry.pack(fill=tk.X, pady=(10, 0), ipady=10)
 
         self.content_host = tk.Frame(main, bg=C["bg"], padx=28, pady=8)
         self.content_host.pack(fill=tk.BOTH, expand=True)
@@ -898,6 +1031,7 @@ class SynergyApp(tk.Tk):
         self._pages["Reports"] = self._build_reports(self.content_host)
         self._pages["Audit"] = self._build_audit(self.content_host)
         self._pages["Settings"] = self._build_settings(self.content_host)
+        self._build_loading_overlay()
 
         status = tk.Frame(main, bg=C["surface"], highlightbackground=C["line"], highlightthickness=1)
         status.pack(fill=tk.X, side=tk.BOTTOM)
@@ -911,17 +1045,6 @@ class SynergyApp(tk.Tk):
             padx=16,
             pady=8,
         ).pack(side=tk.LEFT, fill=tk.X, expand=True)
-        # Discreet on-screen maker credit (full name also hidden in _MAKER_MARK).
-        tk.Label(
-            status,
-            text=f"Created by {_MAKER_MARK}",
-            font=(self.font_ui, 8),
-            fg="#9AA8B5",
-            bg=C["surface"],
-            anchor="e",
-            padx=16,
-            pady=8,
-        ).pack(side=tk.RIGHT)
 
     def _build_sidebar(self, parent: tk.Frame) -> None:
         """Mate-style dark rail: brand, search, equal-height nav rows, compact footer."""
@@ -1296,13 +1419,117 @@ class SynergyApp(tk.Tk):
         inner.pack(fill=tk.BOTH, expand=True)
         return outer, inner
 
+    def _section_head(
+        self,
+        parent: tk.Misc,
+        title: str,
+        *,
+        status_var: tk.StringVar | None = None,
+    ) -> tk.Frame:
+        """Title row used across pages — clear hierarchy like Dashboard."""
+        head = tk.Frame(parent, bg=C["surface"])
+        head.pack(fill=tk.X)
+        tk.Label(
+            head,
+            text=title,
+            font=(self.font_ui, 12, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(side=tk.LEFT)
+        if status_var is not None:
+            tk.Label(
+                head,
+                textvariable=status_var,
+                font=(self.font_ui, 10),
+                fg=C["muted"],
+                bg=C["surface"],
+            ).pack(side=tk.LEFT, padx=(10, 0))
+        return head
+
+    def _text_action(self, parent: tk.Misc, text: str, command) -> tk.Label:
+        """Quiet text button for Refresh / secondary header actions."""
+        btn = tk.Label(
+            parent,
+            text=text,
+            font=(self.font_ui, 10),
+            fg=C["blue"],
+            bg=C["surface"],
+            padx=8,
+            pady=4,
+            cursor="hand2",
+        )
+        btn.pack(side=tk.RIGHT)
+        btn.bind("<Button-1>", lambda _e: command())
+        btn.bind("<Enter>", lambda _e: btn.configure(fg=C["blue_hover"]))
+        btn.bind("<Leave>", lambda _e: btn.configure(fg=C["blue"]))
+        return btn
+
+    def _mini_chip(self, parent: tk.Misc, text: str, command, *, primary: bool = False) -> tk.Label:
+        """Compact chip used in filter strips (matches Movement overview)."""
+        btn = tk.Label(
+            parent,
+            text=text,
+            font=(self.font_ui, 10),
+            fg=C["blue"] if primary else C["ink"],
+            bg=C["surface"],
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            highlightthickness=1,
+            highlightbackground=C["blue"] if primary else C["line"],
+        )
+        btn.pack(side=tk.LEFT, padx=(0, 6))
+        btn.bind("<Button-1>", lambda _e: command())
+        btn.bind(
+            "<Enter>",
+            lambda _e, b=btn: b.configure(highlightbackground=C["blue"], fg=C["blue"]),
+        )
+        btn.bind(
+            "<Leave>",
+            lambda _e, b=btn, p=primary: b.configure(
+                highlightbackground=C["blue"] if p else C["line"],
+                fg=C["blue"] if p else C["ink"],
+            ),
+        )
+        return btn
+
+    def _filter_strip(self, parent: tk.Misc) -> tk.Frame:
+        """Soft filter bar — one clear place for search / date / actions."""
+        bar = tk.Frame(parent, bg=C["bg"], padx=10, pady=10)
+        bar.pack(fill=tk.X, pady=(10, 0))
+        return bar
+
+    def _soft_kpi(
+        self,
+        parent: tk.Misc,
+        *,
+        label: str,
+        var: tk.StringVar,
+        color: str,
+        column: int,
+    ) -> None:
+        cell = tk.Frame(parent, bg=C["bg"], padx=12, pady=10)
+        cell.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 0 else 8, 0))
+        tk.Label(cell, text=label, font=(self.font_ui, 9), fg=C["muted"], bg=C["bg"]).pack(
+            anchor="w"
+        )
+        tk.Label(
+            cell,
+            textvariable=var,
+            font=(self.font_ui, 18, "bold"),
+            fg=color,
+            bg=C["bg"],
+        ).pack(anchor="w", pady=(2, 0))
+        parent.columnconfigure(column, weight=1, uniform="kpi")
+
     def _on_brand_click(self, _event=None) -> None:
+        # Hidden authorship reveal (portfolio / CV) — not part of normal product UI.
         self._brand_clicks += 1
-        if self._brand_clicks >= 5:
+        if self._brand_clicks >= 7:
             self._brand_clicks = 0
             messagebox.showinfo(
                 APP_SHORT,
-                f"{APP_TITLE}\n\nCreated by {_MAKER_MARK}\n\n{_MAKER_SIGN}",
+                f"{APP_TITLE}\n\n{_MAKER_SIGN}",
                 parent=self,
             )
             return
@@ -1785,23 +2012,81 @@ class SynergyApp(tk.Tk):
 
     def _build_move_page(self, parent: tk.Misc, kind: str) -> tk.Frame:
         page = tk.Frame(parent, bg=C["bg"])
-        opts = tk.Frame(page, bg=C["bg"])
-        opts.pack(fill=tk.X, pady=(0, 10))
-        opts.columnconfigure(0, weight=1, uniform="m")
-        opts.columnconfigure(1, weight=1, uniform="m")
+
+        guide, guide_i = self._card(page)
+        guide.pack(fill=tk.X, pady=(0, 10))
+        self._section_head(
+            guide_i,
+            "Receive stock" if kind == "In" else "Remove stock",
+        )
+        tk.Label(
+            guide_i,
+            text=(
+                "Scan a Sys SKU, confirm quantity, then enter the invoice number."
+                if kind == "In"
+                else "Scan a Sys SKU, confirm quantity, then pick a reason. Oversell plays an error sound."
+            ),
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["surface"],
+            wraplength=720,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(6, 0))
+
+        strip = self._filter_strip(guide_i)
+        left = tk.Frame(strip, bg=C["bg"])
+        left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            left,
+            text="Default qty",
+            font=(self.font_ui, 8),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(anchor="w")
+        qty_row = tk.Frame(left, bg=C["bg"])
+        qty_row.pack(anchor="w", pady=(4, 0))
+        self.qty_spin = tk.Spinbox(
+            qty_row,
+            from_=1,
+            to=9999,
+            width=8,
+            textvariable=self.qty_var,
+            font=(self.font_mono, 14),
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=C["line"],
+            highlightcolor=C["blue"],
+            bg=C["surface"],
+            fg=C["ink"],
+            buttonbackground=C["surface"],
+        )
+        if kind == "In":
+            self.qty_spin_in = self.qty_spin
+        else:
+            self.qty_spin_out = self.qty_spin
+        self.qty_spin.pack(side=tk.LEFT, ipady=4)
+        tk.Label(
+            qty_row,
+            text="asked again after each scan",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(side=tk.LEFT, padx=(10, 0))
 
         if kind == "Out":
-            reason_box, reason_inner = self._card(opts)
-            reason_box.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+            tk.Frame(strip, bg=C["line"], width=1).pack(side=tk.LEFT, fill=tk.Y, padx=14, pady=2)
+            reason_col = tk.Frame(strip, bg=C["bg"])
+            reason_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
             tk.Label(
-                reason_inner,
-                text="Out reason (after each scan)",
-                font=(self.font_ui, 9),
+                reason_col,
+                text="Preferred reason",
+                font=(self.font_ui, 8),
                 fg=C["muted"],
-                bg=C["surface"],
+                bg=C["bg"],
             ).pack(anchor="w")
-            row = tk.Frame(reason_inner, bg=C["surface"])
-            row.pack(anchor="w", pady=(8, 0))
+            row = tk.Frame(reason_col, bg=C["bg"])
+            row.pack(anchor="w", pady=(4, 0))
             for idx, label in enumerate(("Selling", "Workshop", "Garage"), start=1):
                 btn = tk.Label(
                     row,
@@ -1810,8 +2095,8 @@ class SynergyApp(tk.Tk):
                     padx=12,
                     pady=6,
                     cursor="hand2",
-                    bg=C["bg"],
-                    fg=C["muted"],
+                    bg=C["surface"],
+                    fg=REASON_COLORS[label],
                     highlightthickness=1,
                     highlightbackground=C["line"],
                 )
@@ -1819,61 +2104,18 @@ class SynergyApp(tk.Tk):
                 btn.bind("<Button-1>", lambda _e, v=label: self._set_reason(v))
                 self._reason_buttons[label] = btn
             tk.Label(
-                reason_inner,
-                text="Chosen in the modal after qty — 1 / 2 / 3 on numpad",
+                reason_col,
+                text="Final choice is confirmed in the popup (1 / 2 / 3)",
                 font=(self.font_ui, 9),
-                fg=C["blue"],
-                bg=C["surface"],
-            ).pack(anchor="w", pady=(8, 0))
-
-        qty_box, qty_inner = self._card(opts)
-        qty_box.grid(row=0, column=1 if kind == "Out" else 0, sticky="nsew", padx=(8 if kind == "Out" else 0, 0))
-        if kind == "In":
-            qty_box.grid(columnspan=2)
-        tk.Label(
-            qty_inner,
-            text="Default qty (asked again after each scan)",
-            font=(self.font_ui, 9),
-            fg=C["muted"],
-            bg=C["surface"],
-        ).pack(anchor="w")
-        self.qty_spin = tk.Spinbox(
-            qty_inner,
-            from_=1,
-            to=9999,
-            width=10,
-            textvariable=self.qty_var,
-            font=(self.font_ui, 14),
-            relief="flat",
-            highlightthickness=1,
-            highlightbackground=C["line"],
-            highlightcolor=C["blue"],
-            bg=C["surface"],
-            fg=C["ink"],
-            buttonbackground=C["bg"],
-        )
-        # Only one spin — Out page overwrites; keep reference from last build. Fix: store per page.
-        if kind == "In":
-            self.qty_spin_in = self.qty_spin
-        else:
-            self.qty_spin_out = self.qty_spin
-        self.qty_spin.pack(anchor="w", pady=(8, 0), ipady=6)
-        extra = (
-            "After scan: qty → invoice number"
-            if kind == "In"
-            else "After scan: qty → reason · oversell plays error sound"
-        )
-        tk.Label(
-            qty_inner, text=extra, font=(self.font_ui, 9), fg=C["blue"], bg=C["surface"]
-        ).pack(anchor="w", pady=(8, 0))
+                fg=C["muted"],
+                bg=C["bg"],
+            ).pack(anchor="w", pady=(6, 0))
 
         result_card, result_inner = self._card(page)
         result_card.pack(fill=tk.BOTH, expand=True)
-        tk.Label(
-            result_inner, text="Result", font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]
-        ).pack(anchor="w")
+        self._section_head(result_inner, "Last scan result")
         panel = self._make_scroll_panel(result_inner, anim_key=f"result_{kind.lower()}")
-        panel["shell"].pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        panel["shell"].pack(fill=tk.BOTH, expand=True, pady=(10, 0))
         if kind == "In":
             self._result_in = panel
         else:
@@ -1888,18 +2130,23 @@ class SynergyApp(tk.Tk):
 
         left, left_i = self._card(page)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        head = self._section_head(left_i, "Stock list")
+        add_btn = self._mini_chip(head, "Add SKU", self._prompt_add_sku, primary=True)
+        add_btn.pack_forget()
+        add_btn.pack(side=tk.RIGHT)
 
-        filter_row = tk.Frame(left_i, bg=C["surface"])
-        filter_row.pack(fill=tk.X, pady=(0, 8))
+        strip = self._filter_strip(left_i)
+        search_col = tk.Frame(strip, bg=C["bg"])
+        search_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
         tk.Label(
-            filter_row, text="Search SKU, description, location", font=(self.font_ui, 9),
-            fg=C["muted"], bg=C["surface"],
-        ).pack(side=tk.LEFT)
-        self._secondary_btn(filter_row, "Add SKU", self._prompt_add_sku).pack(
-            side=tk.RIGHT, padx=(10, 0)
-        )
+            search_col,
+            text="Search",
+            font=(self.font_ui, 8),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(anchor="w")
         self.filter_entry = tk.Entry(
-            filter_row,
+            search_col,
             textvariable=self.table_filter,
             font=(self.font_ui, 11),
             bg=C["surface"],
@@ -1910,7 +2157,15 @@ class SynergyApp(tk.Tk):
             highlightcolor=C["blue"],
             insertbackground=C["blue"],
         )
-        self.filter_entry.pack(side=tk.RIGHT, fill=tk.X, expand=True, padx=(12, 0), ipady=5)
+        self.filter_entry.pack(fill=tk.X, pady=(4, 0), ipady=6)
+        tk.Label(
+            search_col,
+            text="Sys SKU, SKU, description, location, or type",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(anchor="w", pady=(4, 0))
+
         self.location_banner = tk.StringVar(value="")
         tk.Label(
             left_i,
@@ -1919,7 +2174,7 @@ class SynergyApp(tk.Tk):
             fg=C["blue"],
             bg=C["surface"],
             anchor="w",
-        ).pack(fill=tk.X, pady=(0, 6))
+        ).pack(fill=tk.X, pady=(10, 6))
 
         cols = ("sys_sku", "sku", "description", "qty", "min", "alert", "location", "type", "cost", "price")
         tree_wrap = tk.Frame(left_i, bg=C["surface"])
@@ -1940,8 +2195,10 @@ class SynergyApp(tk.Tk):
         }
         for key, (title, width) in headings.items():
             self.tree.heading(key, text=title, anchor="w")
-            self.tree.column(key, width=width, minwidth=40, anchor="w")
-        self._wire_tree_scroll(tree_wrap, self.tree).pack(fill=tk.BOTH, expand=True)
+            self.tree.column(key, width=width, minwidth=40, anchor="w", stretch=True)
+        self._wire_tree_scroll(tree_wrap, self.tree, horizontal=True).pack(
+            fill=tk.BOTH, expand=True
+        )
         self.tree.tag_configure("odd", background=C["surface"])
         self.tree.tag_configure("even", background=C["row_alt"])
         self.tree.tag_configure("zero", foreground=C["err"])
@@ -1951,17 +2208,14 @@ class SynergyApp(tk.Tk):
 
         right, right_i = self._card(page)
         right.grid(row=0, column=1, sticky="nsew")
-        tk.Label(
-            right_i, text="Item details", font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]
-        ).pack(anchor="w")
+        right_i.rowconfigure(1, weight=1)
+        self._section_head(right_i, "Item details")
         self._detail_panel = self._make_scroll_panel(right_i, anim_key="detail")
-        self._detail_panel["shell"].pack(fill=tk.BOTH, expand=False, pady=(8, 10))
-        self._detail_panel["shell"].configure(height=220)
+        self._detail_panel["shell"].pack(fill=tk.BOTH, expand=True, pady=(10, 12))
+        self._detail_panel["shell"].configure(height=200)
         self._detail_panel["shell"].pack_propagate(False)
 
-        tk.Label(
-            right_i, text="Movement history", font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]
-        ).pack(anchor="w")
+        self._section_head(right_i, "Movement history")
         hcols = ("timestamp", "dir", "reason", "qty", "invoice")
         hist_wrap = tk.Frame(right_i, bg=C["surface"])
         self.hist_tree = ttk.Treeview(
@@ -1970,7 +2224,7 @@ class SynergyApp(tk.Tk):
             show="headings",
             style="Inventory.Treeview",
             selectmode="browse",
-            height=10,
+            height=8,
         )
         for key, title, width in (
             ("timestamp", "When", 120),
@@ -1980,33 +2234,30 @@ class SynergyApp(tk.Tk):
             ("invoice", "Invoice", 80),
         ):
             self.hist_tree.heading(key, text=title, anchor="w")
-            self.hist_tree.column(key, width=width, minwidth=36, anchor="w")
-        self._wire_tree_scroll(hist_wrap, self.hist_tree).pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+            self.hist_tree.column(key, width=width, minwidth=36, anchor="w", stretch=True)
+        self._wire_tree_scroll(hist_wrap, self.hist_tree, horizontal=True).pack(
+            fill=tk.BOTH, expand=True, pady=(8, 0)
+        )
         return page
 
     def _build_reports(self, parent: tk.Misc) -> tk.Frame:
         page = tk.Frame(parent, bg=C["bg"])
 
-        # Date controls + actions
         bar, bar_i = self._card(page)
         bar.pack(fill=tk.X, pady=(0, 10))
-        top = tk.Frame(bar_i, bg=C["surface"])
-        top.pack(fill=tk.X)
-        tk.Label(
-            top,
-            text="Daily stock movements",
-            font=(self.font_ui, 12, "bold"),
-            fg=C["ink"],
-            bg=C["surface"],
-        ).pack(side=tk.LEFT)
-        self._secondary_btn(top, "Export Excel…", self._export_daily_report).pack(side=tk.RIGHT)
-        self._secondary_btn(top, "Refresh", self._reload_reports).pack(side=tk.RIGHT, padx=(0, 8))
+        head = self._section_head(bar_i, "Daily stock movements", status_var=self.report_summary_var)
+        self._text_action(head, "Export Excel…", self._export_daily_report)
+        self._text_action(head, "Refresh", self._reload_reports)
 
-        date_row = tk.Frame(bar_i, bg=C["surface"])
-        date_row.pack(fill=tk.X, pady=(12, 0))
-        tk.Label(
-            date_row, text="Date (YYYY-MM-DD)", font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]
-        ).pack(side=tk.LEFT)
+        strip = self._filter_strip(bar_i)
+        date_col = tk.Frame(strip, bg=C["bg"])
+        date_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(date_col, text="Date", font=(self.font_ui, 8), fg=C["muted"], bg=C["bg"]).pack(
+            anchor="w"
+        )
+        date_row = tk.Frame(date_col, bg=C["bg"])
+        date_row.pack(anchor="w", pady=(4, 0))
+        self._mini_chip(date_row, "←", lambda: self._report_shift_day(-1))
         self.report_date_entry = tk.Entry(
             date_row,
             textvariable=self.report_date,
@@ -2019,18 +2270,17 @@ class SynergyApp(tk.Tk):
             highlightcolor=C["blue"],
             insertbackground=C["blue"],
             width=12,
+            justify="center",
         )
-        self.report_date_entry.pack(side=tk.LEFT, padx=(10, 8), ipady=5)
+        self.report_date_entry.pack(side=tk.LEFT, padx=(0, 6), ipady=5)
         self.report_date_entry.bind("<Return>", lambda _e: self._reload_reports())
-        self._secondary_btn(date_row, "Today", self._report_today).pack(side=tk.LEFT, padx=(0, 6))
-        self._secondary_btn(date_row, "← Prev", lambda: self._report_shift_day(-1)).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        self._secondary_btn(date_row, "Next →", lambda: self._report_shift_day(1)).pack(side=tk.LEFT)
+        self._mini_chip(date_row, "→", lambda: self._report_shift_day(1))
+        self._mini_chip(date_row, "Today", self._report_today, primary=True)
+        self._mini_chip(date_row, "Go", self._reload_reports, primary=True)
 
-        # Summary chips
-        self.report_stats = tk.Frame(page, bg=C["bg"])
-        self.report_stats.pack(fill=tk.X, pady=(0, 10))
+        # Soft KPI strip inside the same overview card
+        totals = tk.Frame(bar_i, bg=C["surface"])
+        totals.pack(fill=tk.X, pady=(14, 0))
         self._report_stat_vars = {
             "in_qty": tk.StringVar(value="—"),
             "out_qty": tk.StringVar(value="—"),
@@ -2038,32 +2288,20 @@ class SynergyApp(tk.Tk):
             "events": tk.StringVar(value="—"),
             "reasons": tk.StringVar(value="—"),
         }
-        chips = [
-            ("Received (IN)", "in_qty", C["ok"]),
-            ("Removed (OUT)", "out_qty", C["err"]),
-            ("Net", "net", C["blue"]),
-            ("Events", "events", C["ink"]),
-        ]
-        for i, (label, key, color) in enumerate(chips):
-            card, inner = self._card(self.report_stats)
-            card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
-            tk.Label(inner, text=label, font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]).pack(
-                anchor="w"
+        self.report_stats = totals
+        for i, (label, key, color) in enumerate(
+            (
+                ("Received (IN)", "in_qty", C["ok"]),
+                ("Removed (OUT)", "out_qty", C["err"]),
+                ("Net", "net", C["blue"]),
+                ("Events", "events", C["ink"]),
             )
-            tk.Label(
-                inner,
-                textvariable=self._report_stat_vars[key],
-                font=(self.font_ui, 20, "bold"),
-                fg=color,
-                bg=C["surface"],
-            ).pack(anchor="w", pady=(4, 0))
-            self.report_stats.columnconfigure(i, weight=1, uniform="rep")
+        ):
+            self._soft_kpi(totals, label=label, var=self._report_stat_vars[key], color=color, column=i)
 
         reason_card, reason_i = self._card(page)
         reason_card.pack(fill=tk.X, pady=(0, 10))
-        tk.Label(
-            reason_i, text="By reason", font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]
-        ).pack(anchor="w")
+        self._section_head(reason_i, "By reason")
         tk.Label(
             reason_i,
             textvariable=self._report_stat_vars["reasons"],
@@ -2073,23 +2311,11 @@ class SynergyApp(tk.Tk):
             anchor="w",
             justify="left",
             wraplength=900,
-        ).pack(anchor="w", pady=(6, 0))
+        ).pack(anchor="w", pady=(8, 0))
 
-        # Movements table
         table_card, table_i = self._card(page)
         table_card.pack(fill=tk.BOTH, expand=True)
-        head = tk.Frame(table_i, bg=C["surface"])
-        head.pack(fill=tk.X, pady=(0, 8))
-        tk.Label(
-            head, text="Movements that day", font=(self.font_ui, 12, "bold"), fg=C["ink"], bg=C["surface"]
-        ).pack(side=tk.LEFT)
-        tk.Label(
-            head,
-            textvariable=self.report_summary_var,
-            font=(self.font_ui, 9),
-            fg=C["muted"],
-            bg=C["surface"],
-        ).pack(side=tk.LEFT, padx=(10, 0))
+        self._section_head(table_i, "Movements that day")
 
         cols = (
             "timestamp",
@@ -2133,8 +2359,10 @@ class SynergyApp(tk.Tk):
         }
         for key in cols:
             self.report_tree.heading(key, text=titles[key], anchor="w")
-            self.report_tree.column(key, width=widths[key], minwidth=40, anchor="w")
-        self._wire_tree_scroll(wrap, self.report_tree, horizontal=True).pack(fill=tk.BOTH, expand=True)
+            self.report_tree.column(key, width=widths[key], minwidth=40, anchor="w", stretch=True)
+        self._wire_tree_scroll(wrap, self.report_tree, horizontal=True).pack(
+            fill=tk.BOTH, expand=True, pady=(10, 0)
+        )
         self.report_tree.tag_configure("odd", background=C["surface"])
         self.report_tree.tag_configure("even", background=C["row_alt"])
         self.report_tree.tag_configure("in", foreground=C["ok"])
@@ -2145,24 +2373,18 @@ class SynergyApp(tk.Tk):
         page = tk.Frame(parent, bg=C["bg"])
         card, inner = self._card(page)
         card.pack(fill=tk.BOTH, expand=True)
-        head = tk.Frame(inner, bg=C["surface"])
-        head.pack(fill=tk.X, pady=(0, 8))
-        tk.Label(head, text="Audit log", font=(self.font_ui, 12, "bold"), fg=C["ink"], bg=C["surface"]).pack(
-            side=tk.LEFT
-        )
         self.audit_count_var = tk.StringVar(value="")
-        tk.Label(head, textvariable=self.audit_count_var, font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]).pack(
-            side=tk.LEFT, padx=(10, 0)
-        )
-        self._secondary_btn(head, "Refresh", self._reload_audit).pack(side=tk.RIGHT)
+        head = self._section_head(inner, "Audit log", status_var=self.audit_count_var)
+        self._text_action(head, "Refresh", self._reload_audit)
 
-        filter_row = tk.Frame(inner, bg=C["surface"])
-        filter_row.pack(fill=tk.X, pady=(0, 8))
-        tk.Label(filter_row, text="Search (SKU, reason, invoice, location)", font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]).pack(
-            side=tk.LEFT
-        )
+        strip = self._filter_strip(inner)
+        search_col = tk.Frame(strip, bg=C["bg"])
+        search_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            search_col, text="Search", font=(self.font_ui, 8), fg=C["muted"], bg=C["bg"]
+        ).pack(anchor="w")
         self.audit_filter_entry = tk.Entry(
-            filter_row,
+            search_col,
             textvariable=self.audit_filter,
             font=(self.font_ui, 11),
             bg=C["surface"],
@@ -2173,7 +2395,14 @@ class SynergyApp(tk.Tk):
             highlightcolor=C["blue"],
             insertbackground=C["blue"],
         )
-        self.audit_filter_entry.pack(side=tk.RIGHT, fill=tk.X, expand=True, padx=(12, 0), ipady=5)
+        self.audit_filter_entry.pack(fill=tk.X, pady=(4, 0), ipady=6)
+        tk.Label(
+            search_col,
+            text="SKU, reason, invoice, or location",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(anchor="w", pady=(4, 0))
 
         cols = ("timestamp", "sku", "direction", "reason", "qty", "before", "after", "location", "invoice")
         audit_wrap = tk.Frame(inner, bg=C["surface"])
@@ -2181,11 +2410,18 @@ class SynergyApp(tk.Tk):
             audit_wrap, columns=cols, show="headings", style="Inventory.Treeview", selectmode="browse"
         )
         widths = {
-            "timestamp": 140, "sku": 110, "direction": 50, "reason": 90, "qty": 50,
-            "before": 60, "after": 60, "location": 80, "invoice": 90,
+            "timestamp": 140,
+            "sku": 110,
+            "direction": 50,
+            "reason": 90,
+            "qty": 50,
+            "before": 60,
+            "after": 60,
+            "location": 80,
+            "invoice": 90,
         }
         titles = {
-            "timestamp": "Timestamp",
+            "timestamp": "When",
             "sku": "SKU",
             "direction": "Dir",
             "reason": "Reason",
@@ -2197,9 +2433,9 @@ class SynergyApp(tk.Tk):
         }
         for key in cols:
             self.audit_tree.heading(key, text=titles[key], anchor="w")
-            self.audit_tree.column(key, width=widths[key], minwidth=40, anchor="w")
+            self.audit_tree.column(key, width=widths[key], minwidth=40, anchor="w", stretch=True)
         self._wire_tree_scroll(audit_wrap, self.audit_tree, horizontal=True).pack(
-            fill=tk.BOTH, expand=True
+            fill=tk.BOTH, expand=True, pady=(12, 0)
         )
         self.audit_tree.tag_configure("odd", background=C["surface"])
         self.audit_tree.tag_configure("even", background=C["row_alt"])
@@ -2211,76 +2447,73 @@ class SynergyApp(tk.Tk):
         page = tk.Frame(parent, bg=C["bg"])
         about, about_i = self._card(page)
         about.pack(fill=tk.X, pady=(0, 10))
-        tk.Label(
-            about_i,
-            text=APP_TITLE,
-            font=(self.font_display, 14, "bold"),
-            fg=C["ink"],
-            bg=C["surface"],
-        ).pack(anchor="w")
+        self._section_head(about_i, APP_TITLE)
         tk.Label(
             about_i,
             text="Barcode warehouse inventory with encrypted local storage.",
             font=(self.font_ui, 10),
             fg=C["muted"],
             bg=C["surface"],
-        ).pack(anchor="w", pady=(4, 0))
-        tk.Label(
-            about_i,
-            text=f"Created by {_MAKER_MARK}",
-            font=(self.font_ui, 10),
-            fg=C["blue"],
-            bg=C["surface"],
-        ).pack(anchor="w", pady=(10, 0))
+        ).pack(anchor="w", pady=(6, 0))
 
         card, inner = self._card(page)
         card.pack(fill=tk.X)
+        self._section_head(inner, "Encrypted database")
+        path_box = tk.Frame(inner, bg=C["bg"], padx=12, pady=10)
+        path_box.pack(fill=tk.X, pady=(10, 0))
         tk.Label(
-            inner,
-            text="Encrypted database",
-            font=(self.font_ui, 12, "bold"),
-            fg=C["ink"],
-            bg=C["surface"],
+            path_box,
+            text="Database path",
+            font=(self.font_ui, 8),
+            fg=C["muted"],
+            bg=C["bg"],
         ).pack(anchor="w")
         tk.Label(
-            inner,
+            path_box,
             textvariable=self.db_path_var,
-            font=(self.font_ui, 9),
-            fg=C["muted"],
-            bg=C["surface"],
-            wraplength=640,
+            font=(self.font_mono, 10),
+            fg=C["ink"],
+            bg=C["bg"],
+            wraplength=720,
             justify="left",
             anchor="w",
-        ).pack(anchor="w", pady=(8, 12))
+        ).pack(anchor="w", pady=(4, 0))
         tk.Label(
             inner,
             text=f"Data is AES-GCM encrypted at rest and only readable through {APP_SHORT} on this machine.",
             font=(self.font_ui, 10),
             fg=C["ink"],
             bg=C["surface"],
-            wraplength=640,
+            wraplength=720,
             justify="left",
             anchor="w",
+        ).pack(anchor="w", pady=(12, 0))
+
+        actions = self._filter_strip(inner)
+        tk.Label(
+            actions,
+            text="Maintenance",
+            font=(self.font_ui, 8),
+            fg=C["muted"],
+            bg=C["bg"],
         ).pack(anchor="w")
-        row = tk.Frame(inner, bg=C["surface"])
-        row.pack(anchor="w", pady=(16, 0))
+        row = tk.Frame(actions, bg=C["bg"])
+        row.pack(anchor="w", pady=(6, 0))
         self._primary_btn(row, "Re-import seed…", self._reimport_seed).pack(side=tk.LEFT, padx=(0, 8))
         self._secondary_btn(row, "Sync sheet prices / min…", self._sync_sheet_master).pack(
             side=tk.LEFT, padx=(0, 8)
         )
         self._secondary_btn(row, "Choose seed workbook…", self._choose_seed).pack(side=tk.LEFT)
         tk.Label(
-            inner,
-            text="Sync updates Sys SKU master data from the sheet (selling price, minimum stock, "
-            "descriptions, location, type, cost) without clearing quantities or history. "
-            "Re-import replaces everything.",
+            actions,
+            text="Sync updates master data without clearing quantities or history. Re-import replaces everything.",
             font=(self.font_ui, 9),
             fg=C["muted"],
-            bg=C["surface"],
-            wraplength=640,
+            bg=C["bg"],
+            wraplength=720,
             justify="left",
             anchor="w",
-        ).pack(anchor="w", pady=(12, 0))
+        ).pack(anchor="w", pady=(8, 0))
         return page
 
     def _primary_btn(self, parent, text: str, command) -> tk.Label:
@@ -2341,6 +2574,11 @@ class SynergyApp(tk.Tk):
         self.bind("<FocusIn>", lambda _e: self.after(40, self._refocus_if_needed))
 
     def _set_mode(self, value: str) -> None:
+        self._page_switch_token += 1
+        switch_token = self._page_switch_token
+        load_token = self._show_page_loading(value)
+        self.status_var.set(f"Opening {value}…")
+
         self.mode.set(value)
         self.page_title.set(value)
         subtitles = {
@@ -2354,7 +2592,8 @@ class SynergyApp(tk.Tk):
         }
         self.page_subtitle.set(subtitles.get(value, "Auto Warehouse Inv System"))
         self._location_filter = None
-        self.location_banner.set("")
+        if hasattr(self, "location_banner"):
+            self.location_banner.set("")
         self._refresh_nav()
         self._sync_scan_bar(value)
         for name, page in self._pages.items():
@@ -2362,27 +2601,43 @@ class SynergyApp(tk.Tk):
         page = self._pages[value]
         page.pack(fill=tk.BOTH, expand=True)
         self._animate_page_switch(page)
-        if value == "Dashboard":
-            self._reload_dashboard()
-        elif value == "Inventory":
-            self._reload_table()
-            self._show_detail_message(
-                "No item selected",
-                hint="Select a row or search the table.",
-            )
-        elif value == "Reports":
-            if not self.report_date.get().strip():
-                self.report_date.set(date.today().isoformat())
-            self._reload_reports()
-        elif value == "Audit":
-            self.audit_filter.set("")
-            self._reload_audit()
-        elif value == "Out":
-            self._refresh_reason_chrome()
-            self._show_result_message("Ready to scan out stock", hint="Scan Sys SKU → qty → reason")
-        elif value == "In":
-            self._show_result_message("Ready to receive stock", hint="Scan Sys SKU → qty → invoice")
-        self._focus_scan()
+
+        def _finish_switch() -> None:
+            if switch_token != self._page_switch_token:
+                return
+            self._loading_hint.set("Almost ready…")
+            try:
+                if value == "Dashboard":
+                    self._reload_dashboard()
+                elif value == "Inventory":
+                    self._reload_table()
+                    self._show_detail_message(
+                        "No item selected",
+                        hint="Select a row or search the table.",
+                    )
+                elif value == "Reports":
+                    if not self.report_date.get().strip():
+                        self.report_date.set(date.today().isoformat())
+                    self._reload_reports()
+                elif value == "Audit":
+                    self.audit_filter.set("")
+                    self._reload_audit()
+                elif value == "Out":
+                    self._refresh_reason_chrome()
+                    self._show_result_message(
+                        "Ready to scan out stock", hint="Scan Sys SKU → qty → reason"
+                    )
+                elif value == "In":
+                    self._show_result_message(
+                        "Ready to receive stock", hint="Scan Sys SKU → qty → invoice"
+                    )
+            finally:
+                # Keep spinner visible briefly so the transition feels intentional
+                self.after(220, lambda: self._hide_page_loading(load_token))
+                self.after(260, self._focus_scan)
+
+        # Let the overlay paint for a frame before heavy reload work
+        self.after(30, _finish_switch)
 
     def _sync_scan_bar(self, mode: str | None = None) -> None:
         mode = mode or self.mode.get()
@@ -3424,22 +3679,18 @@ class SynergyApp(tk.Tk):
         return w, h, x, y
 
     def _fade_modal(self, win: tk.Toplevel, *, w: int, h: int, x: int, y: int) -> None:
-        """Fade opacity only — do not fight geometry (avoids clipping controls)."""
+        """Keep modals fully opaque — alpha fades were leaving dialogs invisible."""
         try:
-            win.attributes("-alpha", 0.0)
+            win.attributes("-alpha", 1.0)
         except tk.TclError:
-            return
-
-        def tick(step: int = 0) -> None:
-            alpha = _ease_in_out(min(1.0, step / 12))
-            try:
-                win.attributes("-alpha", alpha)
-            except tk.TclError:
-                return
-            if step < 12:
-                win.after(18, lambda: tick(step + 1))
-
-        win.after(10, tick)
+            pass
+        # Ensure geometry sticks after grab/transient
+        try:
+            win.geometry(f"{w}x{h}+{x}+{y}")
+            win.deiconify()
+            win.lift()
+        except tk.TclError:
+            pass
 
     def _modal_choice_btn(
         self,
@@ -3579,90 +3830,56 @@ class SynergyApp(tk.Tk):
         if not self.store:
             self.status_var.set("Warehouse not open.")
             return
-        if self._modal_open:
-            return
+        # Recover if a prior modal crashed while the flag was set
         self._modal_open = True
         saved: dict[str, Item | None] = {"item": None}
+        preferred_w = 560
+        win, body, footer, w = self._open_action_modal("Add SKU", preferred_w, 520)
 
-        win = tk.Toplevel(self)
-        win.title("Add SKU")
-        win.configure(bg=C["surface"])
-        win.transient(self)
-        win.grab_set()
-        win.resizable(True, True)
-        w, h, x, y = self._place_modal(win, 520, 640)
-        self._fade_modal(win, w=w, h=h, x=x, y=y)
-
-        pad = tk.Frame(win, bg=C["surface"], padx=20, pady=14)
-        pad.pack(fill=tk.BOTH, expand=True)
         tk.Label(
-            pad,
+            body,
             text="Add individual SKU",
             font=(self.font_ui, 16, "bold"),
             fg=C["ink"],
             bg=C["surface"],
         ).pack(anchor="w")
-        hint = tk.Label(
-            pad,
-            text="Enter the item details. Sys SKU is optional — leave blank to auto-generate.",
+        tk.Label(
+            body,
+            text="Sys SKU is optional — leave blank to auto-generate. SKU 1 is required.",
             font=(self.font_ui, 10),
             fg=C["muted"],
             bg=C["surface"],
-            wraplength=max(260, w - 56),
+            wraplength=max(280, w - 48),
             justify="left",
             anchor="w",
-        )
-        hint.pack(anchor="w", pady=(4, 8))
+        ).pack(anchor="w", pady=(4, 10))
 
-        # Scrollable form body so short screens still show every field
-        body = tk.Frame(pad, bg=C["surface"])
-        body.pack(fill=tk.BOTH, expand=True)
-        canvas = tk.Canvas(body, bg=C["surface"], highlightthickness=0, borderwidth=0)
-        scroll = self._scrollbar(body, orient="vertical", command=canvas.yview, trough=C["surface"])
-        form = tk.Frame(canvas, bg=C["surface"])
-        form_id = canvas.create_window((0, 0), window=form, anchor="nw")
-        canvas.configure(yscrollcommand=scroll.set)
-
-        def _sync_scroll(_event=None) -> None:
-            canvas.configure(scrollregion=canvas.bbox("all"))
-            canvas.itemconfigure(form_id, width=max(1, canvas.winfo_width()))
-
-        form.bind("<Configure>", _sync_scroll)
-        canvas.bind("<Configure>", _sync_scroll)
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 0))
-        self._bind_mousewheel(canvas, canvas)
-
+        form = tk.Frame(body, bg=C["surface"])
+        form.pack(fill=tk.BOTH, expand=True)
+        form.columnconfigure(0, weight=1)
         form.columnconfigure(1, weight=1)
-        fields: list[tuple[str, str, str]] = [
-            ("sys_sku", "Sys SKU", ""),
-            ("sku", "SKU 1 *", ""),
-            ("sku_alt", "SKU 2", ""),
-            ("description", "Description (English)", ""),
-            ("description_ar", "Description (Arabic)", ""),
-            ("location", "Location", ""),
-            ("item_type", "Type", ""),
-            ("qty_on_hand", "Opening qty", "0"),
-            ("cost", "Unit cost", "0"),
-            ("selling_price", "Selling price", "0"),
-            ("min_stock", "Minimum stock", "0"),
-        ]
+
         vars_map: dict[str, tk.StringVar] = {}
         entries: dict[str, tk.Entry] = {}
         numeric = {"sys_sku", "sku", "sku_alt", "qty_on_hand", "cost", "selling_price", "min_stock"}
-        for row_i, (key, label, default) in enumerate(fields):
+
+        def _field(parent: tk.Misc, key: str, label: str, default: str, r: int, c: int, *, span: int = 1) -> None:
+            cell = tk.Frame(parent, bg=C["surface"])
+            cell.grid(
+                row=r,
+                column=c,
+                columnspan=span,
+                sticky="ew",
+                padx=(0 if c == 0 else 8, 0),
+                pady=(0, 8),
+            )
             tk.Label(
-                form,
-                text=label,
-                font=(self.font_ui, 9),
-                fg=C["muted"],
-                bg=C["surface"],
-                anchor="w",
-            ).grid(row=row_i, column=0, sticky="w", pady=4, padx=(0, 12))
+                cell, text=label, font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"], anchor="w"
+            ).pack(anchor="w")
             var = tk.StringVar(value=default)
             vars_map[key] = var
             if key == "description_ar":
-                entry_font = (self.font_ar, 13)
+                entry_font = (self.font_ar, 12)
                 justify = "right"
             elif key in numeric:
                 entry_font = (self.font_mono, 11)
@@ -3671,7 +3888,7 @@ class SynergyApp(tk.Tk):
                 entry_font = (self.font_ui, 11)
                 justify = "left"
             entry = tk.Entry(
-                form,
+                cell,
                 textvariable=var,
                 font=entry_font,
                 bg=C["surface"],
@@ -3683,11 +3900,21 @@ class SynergyApp(tk.Tk):
                 insertbackground=C["blue"],
                 justify=justify,
             )
-            entry.grid(row=row_i, column=1, sticky="ew", pady=4, ipady=5)
+            entry.pack(fill=tk.X, ipady=5, pady=(3, 0))
             entries[key] = entry
 
-        footer = tk.Frame(pad, bg=C["surface"])
-        footer.pack(fill=tk.X, pady=(8, 0))
+        _field(form, "sys_sku", "Sys SKU", "", 0, 0)
+        _field(form, "sku", "SKU 1 *", "", 0, 1)
+        _field(form, "sku_alt", "SKU 2", "", 1, 0)
+        _field(form, "location", "Location", "", 1, 1)
+        _field(form, "description", "Description (English)", "", 2, 0, span=2)
+        _field(form, "description_ar", "Description (Arabic)", "", 3, 0, span=2)
+        _field(form, "item_type", "Type", "", 4, 0)
+        _field(form, "qty_on_hand", "Opening qty", "0", 4, 1)
+        _field(form, "cost", "Unit cost", "0", 5, 0)
+        _field(form, "selling_price", "Selling price", "0", 5, 1)
+        _field(form, "min_stock", "Minimum stock", "0", 6, 0)
+
         err_var = tk.StringVar(value="")
         tk.Label(
             footer, textvariable=err_var, font=(self.font_ui, 9), fg=C["err"], bg=C["surface"]
@@ -3723,10 +3950,9 @@ class SynergyApp(tk.Tk):
             saved["item"] = item
             win.destroy()
 
-        btns = tk.Frame(footer, bg=C["surface"])
-        btns.pack(fill=tk.X, pady=(8, 0))
-        self._primary_btn(btns, "Save SKU", confirm).pack(side=tk.LEFT)
-        self._secondary_btn(btns, "Cancel", cancel).pack(side=tk.LEFT, padx=(10, 0))
+        self._modal_confirm_row(
+            footer, on_confirm=confirm, on_cancel=cancel, confirm_text="Save SKU"
+        )
         tk.Label(
             footer,
             text="SKU 1 is required  ·  Enter saves  ·  Esc cancels",
@@ -3740,7 +3966,9 @@ class SynergyApp(tk.Tk):
             entry.bind("<KP_Enter>", confirm)
         win.bind("<Escape>", cancel)
         win.protocol("WM_DELETE_WINDOW", cancel)
-        win.after(30, lambda: (entries["sku"].focus_force()))
+        w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
+        self._fade_modal(win, w=w, h=h, x=x, y=y)
+        win.after(40, lambda: (entries["sku"].focus_force()))
         self.wait_window(win)
         self._modal_open = False
 

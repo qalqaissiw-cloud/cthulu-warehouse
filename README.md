@@ -2,8 +2,6 @@
 
 Warehouse barcode system: **In / Out / Inventory / Audit / Reports** with a dark sidebar shell and an **AES-GCM encrypted SQLite** vault that survives restarts.
 
-**Created by Qais Alqaissi.**
-
 Works on **Windows** and **Linux**.
 
 ## Open right away

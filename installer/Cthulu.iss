@@ -1,10 +1,9 @@
 ; Synergy Auto Warehouse Inv System — Windows installer (Inno Setup 6+)
 ; Build encrypted dist\SynergyWarehouse.exe first, then compile this script with ISCC.
-; Created by Qais Alqaissi
 
 #define MyAppName "Synergy Auto Warehouse Inv System"
 #define MyAppVersion "1.0.0"
-#define MyAppPublisher "Qais Alqaissi"
+#define MyAppPublisher "Synergy Warehouse"
 #define MyAppExeName "SynergyWarehouse.exe"
 #define MyAppId "{{8F3C2A91-6B47-4E1D-9C55-A1B2C3D4E5F6}"
 

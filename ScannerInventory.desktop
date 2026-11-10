@@ -2,7 +2,7 @@
 Version=1.0
 Type=Application
 Name=Synergy Auto Warehouse Inv System
-Comment=Warehouse inventory by Qais Alqaissi
+Comment=Synergy Auto Warehouse inventory system
 Exec=/home/cipher/Downloads/scanner-inventory/Start Scanner Inventory.sh
 Path=/home/cipher/Downloads/scanner-inventory
 Terminal=false
