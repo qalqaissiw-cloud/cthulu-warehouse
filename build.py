@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 OBF = ROOT / "build" / "obf"
-APP_NAME = "Cthulu"
+APP_NAME = "SynergyWarehouse"
 
 
 def run(cmd: list[str], *, cwd: Path | None = None) -> None:

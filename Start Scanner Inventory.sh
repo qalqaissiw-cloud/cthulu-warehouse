@@ -3,11 +3,11 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")")"
 
 # Prefer a prebuilt encrypted binary if present
-if [[ -x "./dist/Cthulu" ]]; then
-  exec "./dist/Cthulu"
+if [[ -x "./dist/SynergyWarehouse" ]]; then
+  exec "./dist/SynergyWarehouse"
 fi
-if [[ -x "./Cthulu" ]]; then
-  exec "./Cthulu"
+if [[ -x "./SynergyWarehouse" ]]; then
+  exec "./SynergyWarehouse"
 fi
 if [[ -x "./dist/Cuthulu" ]]; then
   exec "./dist/Cuthulu"
@@ -37,5 +37,5 @@ if ! python -c "import openpyxl, cryptography, arabic_reshaper, bidi" 2>/dev/nul
   python -m pip install -r requirements.txt
 fi
 
-echo "Starting Cthulu..."
+echo "Starting Synergy Warehouse..."
 exec python -B app.py

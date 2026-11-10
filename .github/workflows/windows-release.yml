@@ -30,11 +30,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/windows-release | Out-Null
-          Copy-Item dist/Cthulu.exe dist/windows-release/
+          Copy-Item dist/SynergyWarehouse.exe dist/windows-release/
           if (Test-Path "For qais.xlsx") { Copy-Item "For qais.xlsx" dist/windows-release/ }
           Copy-Item README.md, WINDOWS.md dist/windows-release/ -ErrorAction SilentlyContinue
           Copy-Item installer/Install-Portable.ps1 dist/windows-release/
-          Compress-Archive -Path dist/windows-release/* -DestinationPath dist/Cthulu-Windows-Encrypted.zip -Force
+          Compress-Archive -Path dist/windows-release/* -DestinationPath dist/SynergyWarehouse-Windows.zip -Force
 
       - name: Install Inno Setup
         run: choco install innosetup -y
@@ -46,9 +46,9 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: cthulu-windows-encrypted
+          name: synergy-windows-setup
           path: |
-            dist/Cthulu.exe
-            dist/Cthulu-Windows-Encrypted.zip
+            dist/SynergyWarehouse.exe
+            dist/SynergyWarehouse-Windows.zip
             dist/installer/*.exe
             dist/windows-release/**

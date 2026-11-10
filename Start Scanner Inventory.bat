@@ -3,12 +3,12 @@ setlocal
 cd /d "%~dp0"
 
 REM Prefer a prebuilt encrypted binary if present
-if exist "dist\Cthulu.exe" (
-  start "" "dist\Cthulu.exe"
+if exist "dist\SynergyWarehouse.exe" (
+  start "" "dist\SynergyWarehouse.exe"
   exit /b 0
 )
-if exist "Cthulu.exe" (
-  start "" "Cthulu.exe"
+if exist "SynergyWarehouse.exe" (
+  start "" "SynergyWarehouse.exe"
   exit /b 0
 )
 if exist "dist\Cuthulu.exe" (
@@ -46,7 +46,7 @@ if errorlevel 1 (
   python -m pip install -r requirements.txt
 )
 
-echo Starting Cthulu...
+echo Starting Synergy Warehouse...
 python -B app.py
 if errorlevel 1 pause
 endlocal

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Cthulu
-Comment=Barcode inventory by Mage
+Name=Synergy Auto Warehouse Inv System
+Comment=Warehouse inventory by Qais Alqaissi
 Exec=/home/cipher/Downloads/scanner-inventory/Start Scanner Inventory.sh
 Path=/home/cipher/Downloads/scanner-inventory
 Terminal=false

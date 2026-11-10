@@ -89,6 +89,56 @@ class DashboardStats:
 
 
 @dataclass
+class ReasonBreakdown:
+    reason: str
+    direction: str
+    qty: int
+    events: int
+
+
+@dataclass
+class LocationMoveBreakdown:
+    location: str
+    in_qty: int
+    out_qty: int
+    events: int
+
+
+@dataclass
+class LocationStockBreakdown:
+    location: str
+    sku_count: int
+    qty: int
+
+
+@dataclass
+class StockAlert:
+    item: Item
+    level: str  # "zero" | "below_min" | "near"
+    gap: int  # qty - min_stock (negative when below)
+
+
+@dataclass
+class DashboardOverview:
+    stats: DashboardStats
+    period: str  # "today" | "day" | "all"
+    day: str
+    in_qty: int
+    out_qty: int
+    in_count: int
+    out_count: int
+    reasons: list[ReasonBreakdown]
+    locations_moved: list[LocationMoveBreakdown]
+    locations_stock: list[LocationStockBreakdown]
+    recent: list[MovementRecord]
+    stock_alerts: list[StockAlert]
+    inventory_sell_value: float
+    zero_count: int
+    below_min_count: int
+    near_min_count: int
+
+
+@dataclass
 class DailySummary:
     date: str
     in_qty: int
@@ -110,6 +160,22 @@ def parse_location_code(code: str) -> str:
     if not location:
         raise InventoryError("Shelf barcode is missing a location after LOC:")
     return location
+
+
+NEAR_MIN_WITHIN = 2
+
+
+def stock_alert_level(item: Item, *, near_within: int = NEAR_MIN_WITHIN) -> str | None:
+    """Classify stock pressure: zero, at/below min, or within `near_within` above min."""
+    qty = int(item.qty_on_hand)
+    minimum = max(0, int(item.min_stock))
+    if qty <= 0:
+        return "zero"
+    if qty <= minimum:
+        return "below_min"
+    if qty <= minimum + max(0, near_within):
+        return "near"
+    return None
 
 
 def data_dir() -> Path:
@@ -412,6 +478,51 @@ class WarehouseStore:
         ).fetchall()
         return [(str(r["location"]), int(r["c"])) for r in rows]
 
+    def list_location_stock(self) -> list[LocationStockBreakdown]:
+        assert self._conn is not None
+        rows = self._conn.execute(
+            "SELECT "
+            "CASE WHEN location IS NULL OR trim(location) = '' THEN '(no location)' "
+            "ELSE location END AS loc, "
+            "COUNT(*) AS skus, "
+            "COALESCE(SUM(qty_on_hand), 0) AS qty "
+            "FROM items "
+            "GROUP BY loc "
+            "ORDER BY qty DESC, loc COLLATE NOCASE"
+        ).fetchall()
+        return [
+            LocationStockBreakdown(
+                location=str(r["loc"]),
+                sku_count=int(r["skus"]),
+                qty=int(r["qty"]),
+            )
+            for r in rows
+        ]
+
+    def list_stock_alerts(self, *, near_within: int = NEAR_MIN_WITHIN) -> list[StockAlert]:
+        """Items at zero, at/below minimum, or within `near_within` units above minimum."""
+        alerts: list[StockAlert] = []
+        order = {"zero": 0, "below_min": 1, "near": 2}
+        for item in self.list_all():
+            level = stock_alert_level(item, near_within=near_within)
+            if not level:
+                continue
+            alerts.append(
+                StockAlert(
+                    item=item,
+                    level=level,
+                    gap=int(item.qty_on_hand) - max(0, int(item.min_stock)),
+                )
+            )
+        alerts.sort(
+            key=lambda a: (
+                order.get(a.level, 9),
+                a.item.qty_on_hand,
+                a.item.sku.lower(),
+            )
+        )
+        return alerts
+
     def find_by_code(self, code: str) -> Item | None:
         """Match scanner barcodes to Sys SKU (primary warehouse id)."""
         assert self._conn is not None
@@ -449,6 +560,80 @@ class WarehouseStore:
             "SELECT * FROM items WHERE sys_sku=?", (sys_sku,)
         ).fetchone()
         return self._row_to_item(row) if row else None
+
+    def add_item(
+        self,
+        *,
+        sku: str,
+        sys_sku: str = "",
+        sku_alt: str = "",
+        description: str = "",
+        description_ar: str = "",
+        location: str = "",
+        item_type: str = "",
+        qty_on_hand: int | str = 0,
+        cost: float | str = 0,
+        selling_price: float | str = 0,
+        min_stock: int | str = 0,
+        overwrite: bool = False,
+    ) -> Item:
+        """Create (or optionally overwrite) a single warehouse SKU."""
+        assert self._conn is not None
+        sku = str(sku or "").strip()
+        if not sku:
+            raise InventoryError("SKU 1 is required.")
+        sys_sku = str(sys_sku or "").strip()
+        if not sys_sku:
+            sys_sku = hashlib.sha1(sku.encode("utf-8")).hexdigest()[:12]
+
+        existing = self.get_by_sys_sku(sys_sku)
+        if existing and not overwrite:
+            raise InventoryError(
+                f"Sys SKU '{sys_sku}' already exists. Choose another code or edit that item."
+            )
+
+        qty = _as_int(qty_on_hand, "qty")
+        if qty < 0:
+            raise InventoryError("Opening qty cannot be negative.")
+        unit_cost = _as_float(cost, "cost")
+        price = _as_float(selling_price, "selling_price")
+        if unit_cost < 0 or price < 0:
+            raise InventoryError("Cost and selling price cannot be negative.")
+        min_qty = _as_int(min_stock, "min_stock")
+        if min_qty < 0:
+            raise InventoryError("Minimum stock cannot be negative.")
+
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._conn.execute(
+            "INSERT INTO items(sys_sku, sku, sku_alt, description, description_ar, "
+            "location, item_type, qty_on_hand, cost, selling_price, min_stock, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(sys_sku) DO UPDATE SET "
+            "sku=excluded.sku, sku_alt=excluded.sku_alt, description=excluded.description, "
+            "description_ar=excluded.description_ar, location=excluded.location, "
+            "item_type=excluded.item_type, qty_on_hand=excluded.qty_on_hand, "
+            "cost=excluded.cost, selling_price=excluded.selling_price, "
+            "min_stock=excluded.min_stock, updated_at=excluded.updated_at",
+            (
+                sys_sku,
+                sku,
+                str(sku_alt or "").strip(),
+                str(description or "").strip(),
+                str(description_ar or "").strip(),
+                str(location or "").strip(),
+                str(item_type or "").strip(),
+                qty,
+                unit_cost,
+                price,
+                min_qty,
+                now,
+            ),
+        )
+        self._persist()
+        item = self.get_by_sys_sku(sys_sku)
+        if item is None:
+            raise InventoryError("Failed to save SKU.")
+        return item
 
     def location_exists(self, location: str) -> bool:
         assert self._conn is not None
@@ -545,7 +730,7 @@ class WarehouseStore:
         wb = Workbook()
         ws = wb.active
         ws.title = "Daily Summary"
-        ws.append(["Cthulu daily stock report"])
+        ws.append(["Synergy Auto Warehouse Inv System — daily stock report"])
         ws["A1"].font = Font(bold=True, size=14)
         ws.append(["Date", summary.date])
         ws.append([])
@@ -670,6 +855,224 @@ class WarehouseStore:
             low_stock_count=int(items["low"]),
             location_count=int(locs["c"]),
         )
+
+    def dashboard_overview(
+        self, *, period: str = "today", day: str | None = None
+    ) -> DashboardOverview:
+        """Warehouse overview: KPIs + movement breakdown by reason/location."""
+        assert self._conn is not None
+        today = datetime.now().strftime("%Y-%m-%d")
+        period_key = str(period or "today").lower().strip()
+        stats = self.dashboard_stats()
+
+        where = ""
+        params: tuple = ()
+        if period_key == "all":
+            period = "all"
+            day = (day or today)[:10]
+        else:
+            raw_day = (day or today).strip()[:10]
+            try:
+                parsed = datetime.strptime(raw_day, "%Y-%m-%d").date()
+            except ValueError as exc:
+                raise InventoryError("Date must be YYYY-MM-DD.") from exc
+            day = parsed.isoformat()
+            period = "today" if day == today else "day"
+            where = "WHERE substr(timestamp, 1, 10) = ?"
+            params = (day,)
+
+        totals = self._conn.execute(
+            f"SELECT "
+            f"COALESCE(SUM(CASE WHEN upper(direction)='IN' THEN qty ELSE 0 END),0) AS in_qty, "
+            f"COALESCE(SUM(CASE WHEN upper(direction)='OUT' THEN qty ELSE 0 END),0) AS out_qty, "
+            f"COALESCE(SUM(CASE WHEN upper(direction)='IN' THEN 1 ELSE 0 END),0) AS in_count, "
+            f"COALESCE(SUM(CASE WHEN upper(direction)='OUT' THEN 1 ELSE 0 END),0) AS out_count "
+            f"FROM movements {where}",
+            params,
+        ).fetchone()
+
+        reason_rows = self._conn.execute(
+            f"SELECT reason, direction, "
+            f"COALESCE(SUM(qty),0) AS qty, COUNT(*) AS events "
+            f"FROM movements {where} "
+            f"GROUP BY reason, direction "
+            f"ORDER BY qty DESC, reason COLLATE NOCASE",
+            params,
+        ).fetchall()
+        reasons = [
+            ReasonBreakdown(
+                reason=str(r["reason"] or "—"),
+                direction=str(r["direction"] or "").upper(),
+                qty=int(r["qty"]),
+                events=int(r["events"]),
+            )
+            for r in reason_rows
+        ]
+
+        loc_rows = self._conn.execute(
+            f"SELECT "
+            f"CASE WHEN location IS NULL OR trim(location) = '' THEN '(no location)' "
+            f"ELSE location END AS loc, "
+            f"COALESCE(SUM(CASE WHEN upper(direction)='IN' THEN qty ELSE 0 END),0) AS in_qty, "
+            f"COALESCE(SUM(CASE WHEN upper(direction)='OUT' THEN qty ELSE 0 END),0) AS out_qty, "
+            f"COUNT(*) AS events "
+            f"FROM movements {where} "
+            f"GROUP BY loc "
+            f"ORDER BY (in_qty + out_qty) DESC, loc COLLATE NOCASE",
+            params,
+        ).fetchall()
+        locations_moved = [
+            LocationMoveBreakdown(
+                location=str(r["loc"]),
+                in_qty=int(r["in_qty"]),
+                out_qty=int(r["out_qty"]),
+                events=int(r["events"]),
+            )
+            for r in loc_rows
+        ]
+
+        recent_limit = 12
+        if period == "all":
+            recent = self.list_movements(limit=recent_limit)
+        else:
+            recent = self.list_movements_for_date(day)[:recent_limit]
+
+        sell_row = self._conn.execute(
+            "SELECT COALESCE(SUM(qty_on_hand * selling_price), 0) AS sell_value FROM items"
+        ).fetchone()
+        alerts = self.list_stock_alerts()
+        zero_count = sum(1 for a in alerts if a.level == "zero")
+        below_count = sum(1 for a in alerts if a.level == "below_min")
+        near_count = sum(1 for a in alerts if a.level == "near")
+
+        return DashboardOverview(
+            stats=stats,
+            period=period,
+            day=day,
+            in_qty=int(totals["in_qty"]),
+            out_qty=int(totals["out_qty"]),
+            in_count=int(totals["in_count"]),
+            out_count=int(totals["out_count"]),
+            reasons=reasons,
+            locations_moved=locations_moved,
+            locations_stock=self.list_location_stock(),
+            recent=recent,
+            stock_alerts=alerts,
+            inventory_sell_value=float(sell_row["sell_value"]),
+            zero_count=zero_count,
+            below_min_count=below_count,
+            near_min_count=near_count,
+        )
+
+    def sync_master_from_workbook(self, path: Path) -> int:
+        """Refresh sheet master fields (descriptions, prices, min stock, etc.) without wiping qty/history."""
+        path = Path(path)
+        if not path.exists():
+            raise InventoryError(f"Seed workbook not found: {path}")
+        try:
+            wb = load_workbook(path, read_only=True, data_only=True)
+        except Exception as exc:  # noqa: BLE001
+            raise InventoryError(f"Failed to open seed workbook: {exc}") from exc
+
+        try:
+            ws = wb[wb.sheetnames[0]]
+            rows = ws.iter_rows(values_only=True)
+            header = next(rows, None)
+            if not header:
+                raise InventoryError("Seed workbook is empty.")
+            headers = {
+                str(h).strip().lower(): i
+                for i, h in enumerate(header)
+                if h is not None and str(h).strip()
+            }
+
+            def col(*names: str) -> int | None:
+                for name in names:
+                    if name.lower() in headers:
+                        return headers[name.lower()]
+                return None
+
+            i_sys = col("sys sku", "sys_sku")
+            i_sku = col("sku 1", "sku")
+            i_alt = col("sku 2", "sku 2 ", "sku_alt")
+            i_en = col("description (english)", "description")
+            i_ar = col("description (arabic)", "description_ar")
+            i_loc = col("location")
+            i_type = col("type", "item_type")
+            i_cost = col("unit cost", "cost")
+            i_price = col("selling price (incl.)", "sellingprice", "selling price")
+            i_min = col("minimum stock", "min_stock")
+            if i_sku is None:
+                raise InventoryError("Seed sheet is missing a SKU 1 column.")
+
+            assert self._conn is not None
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            updated = 0
+            inserted = 0
+            for row in rows:
+                if not row or all(c is None or str(c).strip() == "" for c in row):
+                    continue
+                sku = str(_cell(row, i_sku) or "").strip()
+                if not sku:
+                    continue
+                sys_raw = _cell(row, i_sys) if i_sys is not None else None
+                sys_sku = str(sys_raw).strip() if sys_raw is not None else ""
+                if not sys_sku:
+                    sys_sku = hashlib.sha1(sku.encode("utf-8")).hexdigest()[:12]
+                sku_alt = str(_cell(row, i_alt) or "").strip() if i_alt is not None else ""
+                desc = str(_cell(row, i_en) or "").strip() if i_en is not None else ""
+                desc_ar = str(_cell(row, i_ar) or "").strip() if i_ar is not None else ""
+                loc = str(_cell(row, i_loc) or "").strip() if i_loc is not None else ""
+                typ = str(_cell(row, i_type) or "").strip() if i_type is not None else ""
+                cost = _as_float(_cell(row, i_cost) if i_cost is not None else 0, "cost")
+                price = _as_float(
+                    _cell(row, i_price) if i_price is not None else 0, "selling_price"
+                )
+                min_stock = _as_int(
+                    _cell(row, i_min) if i_min is not None else 0, "min_stock"
+                )
+                existing = self.get_by_sys_sku(sys_sku)
+                if existing is None:
+                    self.add_item(
+                        sys_sku=sys_sku,
+                        sku=sku,
+                        sku_alt=sku_alt,
+                        description=desc,
+                        description_ar=desc_ar,
+                        location=loc,
+                        item_type=typ,
+                        qty_on_hand=0,
+                        cost=cost,
+                        selling_price=price,
+                        min_stock=min_stock,
+                    )
+                    inserted += 1
+                else:
+                    self._conn.execute(
+                        "UPDATE items SET sku=?, sku_alt=?, description=?, description_ar=?, "
+                        "location=?, item_type=?, cost=?, selling_price=?, min_stock=?, updated_at=? "
+                        "WHERE sys_sku=?",
+                        (
+                            sku,
+                            sku_alt,
+                            desc,
+                            desc_ar,
+                            loc,
+                            typ,
+                            cost,
+                            price,
+                            min_stock,
+                            now,
+                            sys_sku,
+                        ),
+                    )
+                    updated += 1
+            self._set_meta("master_synced_at", now)
+            self._set_meta("master_source", str(path.resolve()))
+            self._persist()
+            return updated + inserted
+        finally:
+            wb.close()
 
     def adjust_qty(
         self,

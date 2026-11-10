@@ -1,6 +1,6 @@
-# Cthulu — Windows encrypted package
+# Synergy Warehouse — Windows encrypted package
 
-Build a **PyArmor-obfuscated** standalone `Cthulu.exe` plus an installer for another Windows PC.
+Build a **PyArmor-obfuscated** standalone `SynergyWarehouse.exe` plus an installer for another Windows PC.
 
 > Windows EXE must be built **on Windows** (PyInstaller does not cross-compile from Linux).
 
@@ -8,22 +8,22 @@ Build a **PyArmor-obfuscated** standalone `Cthulu.exe` plus an installer for ano
 
 1. Copy this whole `scanner-inventory` folder to the Windows machine.
 2. Install **Python 3.11+** (check “Add python.exe to PATH”).
-3. Optional but recommended: install [Inno Setup 6](https://jrsoftware.org/isinfo.php) for `Cthulu-Setup-*.exe`.
+3. Optional but recommended: install [Inno Setup 6](https://jrsoftware.org/isinfo.php) for `SynergyWarehouse-Setup-*.exe`.
 4. Double-click **`Build Windows Package.bat`**.
 
 Outputs:
 
 | Path | What |
 |------|------|
-| `dist\Cthulu.exe` | Encrypted standalone app |
+| `dist\SynergyWarehouse.exe` | Encrypted standalone app |
 | `dist\windows-release\` | Ready-to-copy folder |
-| `dist\Cthulu-Windows-Encrypted.zip` | ZIP for USB / share |
-| `dist\installer\Cthulu-Setup-1.0.0.exe` | Windows installer (if Inno Setup present) |
+| `dist\SynergyWarehouse-Windows.zip` | ZIP for USB / share |
+| `dist\installer\SynergyWarehouse-Setup-1.0.0.exe` | Windows installer (if Inno Setup present) |
 
 ## Install on the test device
 
 ### Option A — Setup.exe (preferred)
-Run `Cthulu-Setup-1.0.0.exe` → installs under Program Files (or per-user) and offers a desktop shortcut.
+Run `SynergyWarehouse-Setup-1.0.0.exe` → installs under Program Files (or per-user) and offers a desktop shortcut.
 
 ### Option B — Portable PowerShell install
 From the unzipped release folder:

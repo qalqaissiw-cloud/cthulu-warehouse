@@ -1,6 +1,10 @@
-# Cthulu
+# Synergy Auto Warehouse Inv System
 
-Warehouse barcode system: **In / Out / Inventory / Audit** with a Mate-style sidebar and an **AES-GCM encrypted SQLite** database that survives restarts. Built by **Mage**. Works on **Windows** and **Linux**.
+Warehouse barcode system: **In / Out / Inventory / Audit / Reports** with a dark sidebar shell and an **AES-GCM encrypted SQLite** vault that survives restarts.
+
+**Created by Qais Alqaissi.**
+
+Works on **Windows** and **Linux**.
 
 ## Open right away
 
@@ -24,8 +28,8 @@ The Start launcher will:
 ## Data (encrypted, persistent)
 
 - Database file: `~/.local/share/cthulu/warehouse.db.enc` (Linux) or `%LOCALAPPDATA%\Cthulu\warehouse.db.enc` (Windows)
-- Contents are AES-GCM encrypted; the key is machine-bound and only usable through Cthulu
-- First launch imports seed workbook **`For qais.xlsx`** when found (default path `/home/cipher/Downloads/For qais.xlsx`, or via Settings)
+- Contents are AES-GCM encrypted; the key is machine-bound and only usable through Synergy
+- First launch imports seed workbook **`For qais.xlsx`** when found, or via Settings
 
 ## Build a standalone encrypted app
 
@@ -38,38 +42,15 @@ chmod +x build-encrypted.sh
 ```bat
 REM Windows — EXE only
 "Build Encrypted App.bat"
+```
 
-REM Windows — EXE + ZIP + installer package (recommended for another PC)
+```bat
+REM Windows — EXE + installer package
 "Build Windows Package.bat"
 ```
 
-See **[WINDOWS.md](WINDOWS.md)** for the full Windows install/test flow.
+Output: `dist/SynergyWarehouse` (or `.exe`).
 
-Output: `dist/Cthulu` (or `.exe`). PyArmor obfuscates logic; the warehouse DB stays encrypted at rest separately.
+## Windows share package
 
-## How scanning works
-
-1. Plug in the USB scanner.
-2. Start Cthulu and keep focus in **Scan**.
-3. Flows:
-   - **In:** scan → qty → **invoice number** → stock + movement saved
-   - **Out:** scan → qty → reason (Selling / Workshop / Garage); oversell is blocked with an error sound
-   - **Inventory:** search SKU / description / location; select an item for details + movement history
-   - Shelf: scan `LOC:A9-7-3` or a known location like `A9-7-3`
-
-HID scanners act as a keyboard (type code + Enter). No special driver needed.
-
-## Seed workbook columns
-
-`Sys SKU`, `SKU 1`, `SKU 2`, `Description (English)`, `Description (Arabic)`, `Location`, `Type`, `Opening Qty`, `Unit Cost`, `Selling Price`, `minimum stock`
-
-Scan accepts **Sys SKU** (the system barcode id).
-
-## Developer run
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python3 -B app.py
-```
+See [WINDOWS.md](WINDOWS.md). Preferred share file: `SynergyWarehouse-Setup-*.exe`.

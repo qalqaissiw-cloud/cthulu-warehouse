@@ -4,5 +4,5 @@ cd "$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || ec
 python3 -m pip install -r requirements-build.txt
 python3 build.py
 echo
-echo "Done. Run: ./dist/Cthulu"
+echo "Done. Run: ./dist/SynergyWarehouse"
 echo "Or: ./Start\\ Scanner\\ Inventory.sh"

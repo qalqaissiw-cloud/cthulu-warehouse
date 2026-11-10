@@ -1,7 +1,8 @@
-"""Cthulu — warehouse inventory with encrypted DB and Mate-style sidebar."""
+"""Synergy Auto Warehouse Inv System — encrypted warehouse inventory shell."""
 
 from __future__ import annotations
 
+import base64
 import re
 import sys
 import tkinter as tk
@@ -15,6 +16,7 @@ from bidi.algorithm import get_display
 
 from db_store import (
     DEFAULT_SEED,
+    NEAR_MIN_WITHIN,
     InventoryError,
     Item,
     MovementRecord,
@@ -25,32 +27,42 @@ from db_store import (
     is_location_code,
     open_warehouse,
     parse_location_code,
+    stock_alert_level,
 )
 
-APP_TITLE = "Cthulu"
-SIDEBAR_W = 232
-SIDEBAR_W_COLLAPSED = 72
+# Quiet maker's mark — decode only; keep out of obvious UI chrome.
+# Created by Qais Alqaissi
+_MAKER_MARK = base64.b64decode(b"UWFpcyBBbHFhaXNzaQ==").decode("utf-8")
+_MAKER_SIGN = " · ".join(("synergy.auto.warehouse", "inv.system", _MAKER_MARK.lower().replace(" ", ".")))
+
+APP_BRAND = "Synergy"
+APP_TITLE = "Synergy Auto Warehouse Inv System"
+APP_SHORT = "Synergy Warehouse"
+SIDEBAR_W = 300
+SIDEBAR_W_COLLAPSED = 84
 
 C = {
-    "bg": "#F4F5F7",
+    "bg": "#E9EEF3",
     "surface": "#FFFFFF",
-    "ink": "#111827",
-    "muted": "#6B7280",
-    "line": "#E5E7EB",
-    "blue": "#1A73E8",
-    "blue_soft": "#E8F0FE",
-    "blue_hover": "#174EA6",
-    "ok": "#188038",
-    "err": "#D93025",
-    "err_bg": "#FCE8E6",
-    "row_alt": "#F9FAFB",
-    "sidebar": "#1F1F23",
-    "sidebar_elev": "#2A2A2F",
-    "sidebar_text": "#A1A1AA",
-    "sidebar_active": "#F4F4F5",
-    "selling": "#1A73E8",
-    "workshop": "#E37400",
-    "garage": "#188038",
+    "ink": "#0B1220",
+    "muted": "#5B6B7C",
+    "line": "#D5DEE8",
+    "blue": "#0F6F8C",
+    "blue_soft": "#E2F3F7",
+    "blue_hover": "#0B566C",
+    "ok": "#1F7A4D",
+    "err": "#C0392B",
+    "err_bg": "#FDECEA",
+    "row_alt": "#F5F8FB",
+    "sidebar": "#101820",
+    "sidebar_elev": "#1A2430",
+    "sidebar_text": "#93A4B5",
+    "sidebar_active": "#F3F7FA",
+    "sidebar_accent": "#2BB0C9",
+    "selling": "#0F6F8C",
+    "workshop": "#C97816",
+    "garage": "#1F7A4D",
+    "warn_soft": "#FFF4E5",
 }
 
 REASON_COLORS = {
@@ -58,6 +70,168 @@ REASON_COLORS = {
     "Workshop": C["workshop"],
     "Garage": C["garage"],
 }
+
+
+class ModernScrollbar(tk.Canvas):
+    """Thin pill scrollbar — no up/down arrow buttons."""
+
+    THICK = 10
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        *,
+        orient: str = "vertical",
+        command=None,
+        trough: str | None = None,
+        **kwargs,
+    ) -> None:
+        self.orient = "horizontal" if orient == "horizontal" else "vertical"
+        self._command = command
+        self._trough = trough or C["bg"]
+        self._thumb = "#C5D0DB"
+        self._thumb_hot = "#8FA0B0"
+        self._first = 0.0
+        self._last = 1.0
+        self._dragging = False
+        self._drag_origin = 0.0
+        self._drag_first = 0.0
+        self._hover = False
+        size = (
+            {"width": self.THICK, "height": 1}
+            if self.orient == "vertical"
+            else {"height": self.THICK, "width": 1}
+        )
+        super().__init__(
+            master,
+            highlightthickness=0,
+            bd=0,
+            bg=self._trough,
+            cursor="arrow",
+            **size,
+            **kwargs,
+        )
+        self.bind("<Configure>", lambda _e: self._redraw())
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_drag)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.bind("<Leave>", lambda _e: self._set_hover(False))
+        # Click trough pages; mousewheel still works via content bindings
+        self.bind("<Button-4>", lambda _e: self._nudge(-1))
+        self.bind("<Button-5>", lambda _e: self._nudge(1))
+        self.bind("<MouseWheel>", self._on_wheel)
+
+    def set(self, first: float | str, last: float | str) -> None:
+        try:
+            self._first = max(0.0, min(1.0, float(first)))
+            self._last = max(0.0, min(1.0, float(last)))
+        except (TypeError, ValueError):
+            return
+        if self._last < self._first:
+            self._first, self._last = self._last, self._first
+        self._redraw()
+
+    def _set_hover(self, on: bool) -> None:
+        self._hover = on and not self._dragging
+        self._redraw()
+
+    def _thumb_color(self) -> str:
+        return self._thumb_hot if (self._hover or self._dragging) else self._thumb
+
+    def _geometry(self) -> tuple[int, int, float, float, float, float]:
+        """Return w,h,x0,y0,x1,y1 for the thumb pill (0s if fully visible)."""
+        w = max(int(self.winfo_width()), 1)
+        h = max(int(self.winfo_height()), 1)
+        pad = 2
+        span = max(0.0, self._last - self._first)
+        if span >= 0.995:
+            return w, h, 0, 0, 0, 0
+        if self.orient == "vertical":
+            track = max(h - pad * 2, 1)
+            y0 = pad + self._first * track
+            y1 = pad + self._last * track
+            if y1 - y0 < 28:
+                y1 = min(pad + track, y0 + 28)
+            return w, h, float(pad), float(y0), float(w - pad), float(y1)
+        track = max(w - pad * 2, 1)
+        x0 = pad + self._first * track
+        x1 = pad + self._last * track
+        if x1 - x0 < 28:
+            x1 = min(pad + track, x0 + 28)
+        return w, h, float(x0), float(pad), float(x1), float(h - pad)
+
+    def _redraw(self) -> None:
+        self.delete("all")
+        w, h, x0, y0, x1, y1 = self._geometry()
+        # soft trough rail
+        if self.orient == "vertical":
+            cx = w / 2
+            self.create_line(cx, 3, cx, h - 3, fill=C["line"], width=3, capstyle=tk.ROUND)
+        else:
+            cy = h / 2
+            self.create_line(3, cy, w - 3, cy, fill=C["line"], width=3, capstyle=tk.ROUND)
+        if x1 <= x0 or y1 <= y0:
+            return
+        r = 4
+        color = self._thumb_color()
+        # rounded pill via overlapping ovals + rectangle
+        if self.orient == "vertical":
+            self.create_oval(x0, y0, x1, y0 + 2 * r, fill=color, outline=color)
+            self.create_oval(x0, y1 - 2 * r, x1, y1, fill=color, outline=color)
+            self.create_rectangle(x0, y0 + r, x1, y1 - r, fill=color, outline=color)
+        else:
+            self.create_oval(x0, y0, x0 + 2 * r, y1, fill=color, outline=color)
+            self.create_oval(x1 - 2 * r, y0, x1, y1, fill=color, outline=color)
+            self.create_rectangle(x0 + r, y0, x1 - r, y1, fill=color, outline=color)
+
+    def _nudge(self, direction: int) -> str:
+        if callable(self._command):
+            self._command("scroll", direction, "units")
+        return "break"
+
+    def _on_wheel(self, event) -> str:
+        delta = int(-1 * (event.delta / 120)) if event.delta else 0
+        if delta and callable(self._command):
+            self._command("scroll", delta, "units")
+        return "break"
+
+    def _on_press(self, event) -> None:
+        _w, _h, x0, y0, x1, y1 = self._geometry()
+        inside = x0 <= event.x <= x1 and y0 <= event.y <= y1
+        if inside:
+            self._dragging = True
+            self._drag_origin = event.y if self.orient == "vertical" else event.x
+            self._drag_first = self._first
+            self._redraw()
+            return
+        span = max(1e-9, self._last - self._first)
+        if self.orient == "vertical":
+            track = max(int(self.winfo_height()) - 4, 1)
+            ratio = max(0.0, min(1.0 - span, (event.y - 2) / track - span / 2))
+        else:
+            track = max(int(self.winfo_width()) - 4, 1)
+            ratio = max(0.0, min(1.0 - span, (event.x - 2) / track - span / 2))
+        if callable(self._command):
+            self._command("moveto", ratio)
+
+    def _on_drag(self, event) -> None:
+        if not self._dragging:
+            return
+        span = max(1e-9, self._last - self._first)
+        if self.orient == "vertical":
+            track = max(int(self.winfo_height()) - 4, 1)
+            delta = (event.y - self._drag_origin) / track
+        else:
+            track = max(int(self.winfo_width()) - 4, 1)
+            delta = (event.x - self._drag_origin) / track
+        ratio = max(0.0, min(1.0 - span, self._drag_first + delta))
+        if callable(self._command):
+            self._command("moveto", ratio)
+
+    def _on_release(self, _event=None) -> None:
+        self._dragging = False
+        self._redraw()
 
 NAV_ITEMS = (
     ("Dashboard", "▦"),
@@ -71,6 +245,27 @@ NAV_ITEMS = (
 
 
 _ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+# Prefer compact, highly legible Arabic UI faces (Naskh at small sizes clips in Treeview).
+_ARABIC_FONT_CANDIDATES = (
+    "Vazirmatn",
+    "PakType Naskh Basic",
+    "Noto Naskh Arabic",
+    "Noto Sans Arabic",
+    "Droid Arabic Kufi",
+    "DejaVu Sans",
+)
+
+try:
+    _AR_RESHAPER = arabic_reshaper.ArabicReshaper(
+        configuration={
+            "delete_harakat": True,
+            "support_ligatures": True,
+            "shift_harakat_position": False,
+        }
+    )
+except Exception:  # noqa: BLE001
+    _AR_RESHAPER = None
 
 
 def pick_font(*candidates: str) -> str:
@@ -86,13 +281,29 @@ def contains_arabic(text: str) -> bool:
 
 
 def display_text(text: str) -> str:
-    """Reshape + bidi-reorder Arabic so Tk shows connected glyphs, not a jumble."""
+    """Reshape + bidi-reorder Arabic so Tk shows connected, readable glyphs."""
     if not text or not contains_arabic(text):
         return text
     try:
-        return get_display(arabic_reshaper.reshape(text))
+        shaped = (
+            _AR_RESHAPER.reshape(text)
+            if _AR_RESHAPER is not None
+            else arabic_reshaper.reshape(text)
+        )
+        return get_display(shaped)
     except Exception:  # noqa: BLE001
-        return text
+        try:
+            return get_display(arabic_reshaper.reshape(text))
+        except Exception:  # noqa: BLE001
+            return text
+
+
+def arabic_ui_text(text: str) -> str:
+    """Normalize whitespace then shape Arabic for labels/tables."""
+    if not text:
+        return ""
+    cleaned = " ".join(str(text).split())
+    return display_text(cleaned)
 
 
 def play_error_sound(root: tk.Misc) -> None:
@@ -143,28 +354,25 @@ def _ease_in_out(t: float) -> float:
     return 1 - ((-2 * t + 2) ** 2) / 2
 
 
-class CthuluApp(tk.Tk):
+class SynergyApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1180x760")
-        self.minsize(980, 640)
         self.configure(bg=C["bg"])
+        self._fit_main_window()
 
-        self.font_ui = pick_font("Inter", "Open Sans", "Cantarell", "Segoe UI", "DejaVu Sans")
+        self.font_ui = pick_font(
+            "Noto Sans", "IBM Plex Sans", "Source Sans 3", "Cantarell", "Segoe UI", "DejaVu Sans"
+        )
+        self.font_display = pick_font(
+            "Noto Sans", "IBM Plex Sans", "Cantarell", "Segoe UI", self.font_ui
+        )
         self.font_mono = pick_font(
-            "JetBrains Mono", "Roboto Mono", "Source Code Pro", "Consolas", "DejaVu Sans Mono"
+            "Noto Sans Mono", "IBM Plex Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono"
         )
-        # Prefer dedicated Arabic faces so letters connect and look correct
-        self.font_ar = pick_font(
-            "Noto Naskh Arabic",
-            "Noto Sans Arabic",
-            "Vazirmatn",
-            "Amiri",
-            "DejaVu Sans",
-            "Segoe UI",
-            self.font_ui,
-        )
+        # Compact Arabic UI face — avoids Treeview vertical clipping
+        self.font_ar = pick_font(*_ARABIC_FONT_CANDIDATES, self.font_ui)
+        self._brand_clicks = 0
 
         self.store: WarehouseStore | None = None
         self.mode = tk.StringVar(value="Inventory")
@@ -178,6 +386,9 @@ class CthuluApp(tk.Tk):
         self.report_summary_var = tk.StringVar(value="")
         self.page_title = tk.StringVar(value="Inventory")
         self.db_path_var = tk.StringVar(value=str(default_db_path()))
+        self.dash_period = tk.StringVar(value="today")
+        self.dash_period_label = tk.StringVar(value="Today")
+        self.dash_date = tk.StringVar(value=date.today().isoformat())
         self._report_movements: list[MovementRecord] = []
 
         self._location_filter: str | None = None
@@ -208,7 +419,17 @@ class CthuluApp(tk.Tk):
             if count == 0:
                 self.status_var.set("Empty warehouse — import a seed workbook in Settings.")
             else:
-                self.status_var.set(f"Ready · {count} items encrypted at rest")
+                alerts = self.store.list_stock_alerts()
+                zero = sum(1 for a in alerts if a.level == "zero")
+                below = sum(1 for a in alerts if a.level == "below_min")
+                near = sum(1 for a in alerts if a.level == "near")
+                if alerts:
+                    self.status_var.set(
+                        f"Ready · {count} items · stock alerts: "
+                        f"{zero} zero · {below} ≤ min · {near} near (+{NEAR_MIN_WITHIN})"
+                    )
+                else:
+                    self.status_var.set(f"Ready · {count} items encrypted at rest")
             self.db_path_var.set(str(self.store.path))
         except InventoryError as exc:
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
@@ -230,16 +451,16 @@ class CthuluApp(tk.Tk):
             style.theme_use("clam")
         except tk.TclError:
             pass
-        # Tree cells may contain Arabic locations/names — use an Arabic-capable face
+        # Arabic glyphs need taller rows; Vazirmatn @11 ≈ 47px linespace
         tree_font = self.font_ar if self.font_ar else self.font_ui
         style.configure(
             "Inventory.Treeview",
             background=C["surface"],
             fieldbackground=C["surface"],
             foreground=C["ink"],
-            rowheight=34,
+            rowheight=48,
             borderwidth=0,
-            font=(tree_font, 10),
+            font=(tree_font, 11),
         )
         style.configure(
             "Inventory.Treeview.Heading",
@@ -253,26 +474,60 @@ class CthuluApp(tk.Tk):
             background=[("selected", C["blue_soft"])],
             foreground=[("selected", C["ink"])],
         )
+        # Arrow-free ttk fallback (used only if ModernScrollbar isn't wired)
+        style.layout(
+            "Cthulu.Vertical.TScrollbar",
+            [
+                (
+                    "Vertical.Scrollbar.trough",
+                    {
+                        "sticky": "ns",
+                        "children": [
+                            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})
+                        ],
+                    },
+                )
+            ],
+        )
+        style.layout(
+            "Cthulu.Horizontal.TScrollbar",
+            [
+                (
+                    "Horizontal.Scrollbar.trough",
+                    {
+                        "sticky": "ew",
+                        "children": [
+                            ("Horizontal.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})
+                        ],
+                    },
+                )
+            ],
+        )
         style.configure(
             "Cthulu.Vertical.TScrollbar",
-            background="#D1D5DB",
+            background="#C5D0DB",
             troughcolor=C["bg"],
             borderwidth=0,
             relief="flat",
-            arrowsize=13,
-            width=12,
+            arrowsize=0,
+            width=10,
         )
         style.map(
             "Cthulu.Vertical.TScrollbar",
-            background=[("active", "#9CA3AF"), ("pressed", "#6B7280")],
+            background=[("active", "#8FA0B0"), ("pressed", C["muted"])],
         )
         style.configure(
             "Cthulu.Horizontal.TScrollbar",
-            background="#D1D5DB",
+            background="#C5D0DB",
             troughcolor=C["bg"],
             borderwidth=0,
             relief="flat",
-            arrowsize=13,
+            arrowsize=0,
+            width=10,
+        )
+        style.map(
+            "Cthulu.Horizontal.TScrollbar",
+            background=[("active", "#8FA0B0"), ("pressed", C["muted"])],
         )
 
     # --- Motion ---
@@ -480,23 +735,34 @@ class CthuluApp(tk.Tk):
         widget.bind("<Button-4>", on_linux, add="+")
         widget.bind("<Button-5>", on_linux, add="+")
 
+    def _scrollbar(
+        self,
+        parent: tk.Misc,
+        *,
+        orient: str = "vertical",
+        command=None,
+        trough: str | None = None,
+    ) -> ModernScrollbar:
+        """App-wide modern pill scrollbar (no arrow buttons)."""
+        return ModernScrollbar(
+            parent,
+            orient=orient,
+            command=command,
+            trough=trough or C["bg"],
+        )
+
     def _wire_tree_scroll(self, wrap: tk.Frame, tree: ttk.Treeview, *, horizontal: bool = False) -> tk.Frame:
         """Uniform tree + scrollbar chrome. `tree` must already be a child of `wrap`."""
-        yscroll = ttk.Scrollbar(
-            wrap, orient="vertical", command=tree.yview, style="Cthulu.Vertical.TScrollbar"
-        )
+        yscroll = self._scrollbar(wrap, orient="vertical", command=tree.yview, trough=C["surface"])
         tree.configure(yscrollcommand=yscroll.set)
         tree.grid(row=0, column=0, sticky="nsew")
-        yscroll.grid(row=0, column=1, sticky="ns")
+        yscroll.grid(row=0, column=1, sticky="ns", padx=(4, 0))
         if horizontal:
-            xscroll = ttk.Scrollbar(
-                wrap,
-                orient="horizontal",
-                command=tree.xview,
-                style="Cthulu.Horizontal.TScrollbar",
+            xscroll = self._scrollbar(
+                wrap, orient="horizontal", command=tree.xview, trough=C["surface"]
             )
             tree.configure(xscrollcommand=xscroll.set)
-            xscroll.grid(row=1, column=0, sticky="ew")
+            xscroll.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         wrap.rowconfigure(0, weight=1)
         wrap.columnconfigure(0, weight=1)
         self._bind_mousewheel(tree, tree)
@@ -510,11 +776,9 @@ class CthuluApp(tk.Tk):
             parent, bg=C["bg"], highlightbackground=C["line"], highlightthickness=1
         )
         canvas = tk.Canvas(shell, bg=C["bg"], highlightthickness=0, bd=0)
-        scroll = ttk.Scrollbar(
-            shell, orient="vertical", command=canvas.yview, style="Cthulu.Vertical.TScrollbar"
-        )
+        scroll = self._scrollbar(shell, orient="vertical", command=canvas.yview, trough=C["bg"])
         canvas.configure(yscrollcommand=scroll.set)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 0))
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         body = tk.Frame(canvas, bg=C["bg"], padx=14, pady=12)
         window = canvas.create_window((0, 0), window=body, anchor="nw")
@@ -555,24 +819,47 @@ class CthuluApp(tk.Tk):
         main = tk.Frame(root, bg=C["bg"])
         main.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        self._main_header = tk.Frame(main, bg=C["bg"], padx=28, pady=18)
+        self._main_header = tk.Frame(main, bg=C["bg"], padx=28, pady=16)
         self._main_header.pack(fill=tk.X)
+        title_col = tk.Frame(self._main_header, bg=C["bg"])
+        title_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
         tk.Label(
-            self._main_header,
+            title_col,
+            text=APP_BRAND,
+            font=(self.font_ui, 9),
+            fg=C["blue"],
+            bg=C["bg"],
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            title_col,
             textvariable=self.page_title,
-            font=(self.font_ui, 26, "bold"),
+            font=(self.font_display, 24, "bold"),
             fg=C["ink"],
             bg=C["bg"],
-        ).pack(side=tk.LEFT)
+            anchor="w",
+        ).pack(anchor="w")
+        self.page_subtitle = tk.StringVar(value="Auto Warehouse Inv System")
+        tk.Label(
+            title_col,
+            textvariable=self.page_subtitle,
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["bg"],
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
 
         # Global scan strip (hidden on Inventory — table search is enough there)
         self.scan_bar = tk.Frame(main, bg=C["bg"], padx=28)
         self.scan_bar.pack(fill=tk.X, pady=(0, 8))
         self.scan_card = tk.Frame(
-            self.scan_bar, bg=C["surface"], highlightbackground=C["line"], highlightthickness=1
+            self.scan_bar,
+            bg=C["surface"],
+            highlightbackground=C["line"],
+            highlightthickness=1,
         )
         self.scan_card.pack(fill=tk.X)
-        scan_inner = tk.Frame(self.scan_card, bg=C["surface"], padx=14, pady=10)
+        scan_inner = tk.Frame(self.scan_card, bg=C["surface"], padx=16, pady=12)
         scan_inner.pack(fill=tk.X)
         tk.Label(
             scan_inner,
@@ -583,23 +870,23 @@ class CthuluApp(tk.Tk):
         ).pack(anchor="w")
         self.scan_entry = tk.Entry(
             scan_inner,
-            font=(self.font_mono, 14),
+            font=(self.font_mono, 15),
             bg=C["surface"],
             fg=C["ink"],
             relief="flat",
-            highlightthickness=1,
+            highlightthickness=2,
             highlightbackground=C["line"],
             highlightcolor=C["blue"],
             insertbackground=C["blue"],
         )
-        self.scan_entry.pack(fill=tk.X, pady=(4, 0), ipady=7)
+        self.scan_entry.pack(fill=tk.X, pady=(6, 0), ipady=8)
         tk.Label(
             scan_inner,
             text="Sys SKU barcode  ·  location or LOC:A9-7-3  ·  scanner presses Enter",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=C["surface"],
-        ).pack(anchor="w", pady=(4, 0))
+        ).pack(anchor="w", pady=(6, 0))
 
         self.content_host = tk.Frame(main, bg=C["bg"], padx=28, pady=8)
         self.content_host.pack(fill=tk.BOTH, expand=True)
@@ -623,95 +910,158 @@ class CthuluApp(tk.Tk):
             anchor="w",
             padx=16,
             pady=8,
-        ).pack(fill=tk.X)
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        # Discreet on-screen maker credit (full name also hidden in _MAKER_MARK).
+        tk.Label(
+            status,
+            text=f"Created by {_MAKER_MARK}",
+            font=(self.font_ui, 8),
+            fg="#9AA8B5",
+            bg=C["surface"],
+            anchor="e",
+            padx=16,
+            pady=8,
+        ).pack(side=tk.RIGHT)
 
     def _build_sidebar(self, parent: tk.Frame) -> None:
-        # Header: logo + dedicated collapse control (always reachable)
-        top = tk.Frame(parent, bg=C["sidebar"], padx=12, pady=14)
-        top.pack(fill=tk.X)
-        self._sidebar_top = top
+        """Mate-style dark rail: brand, search, equal-height nav rows, compact footer."""
+        self._nav_buttons = {}
+        self._sidebar_collapsed = False
+        self._sidebar_animating = False
+        self._sidebar_nav_pad = 8
+        self._sidebar_footer_visible = True
 
+        # Compact footer — path only, pinned bottom
+        self._sidebar_bottom = tk.Frame(parent, bg=C["sidebar"], padx=14, pady=8)
+        self._sidebar_bottom.pack(side=tk.BOTTOM, fill=tk.X)
+        self._sidebar_bottom_title = tk.Label(
+            self._sidebar_bottom,
+            text="Encrypted warehouse vault",
+            font=(self.font_ui, 8),
+            fg=C["sidebar_text"],
+            bg=C["sidebar"],
+            anchor="w",
+        )
+        self._sidebar_bottom_title.pack(fill=tk.X)
+        self._sidebar_path_display = tk.StringVar(value="")
+        self._sidebar_bottom_path = tk.Label(
+            self._sidebar_bottom,
+            textvariable=self._sidebar_path_display,
+            font=(self.font_ui, 8),
+            fg="#71717A",
+            bg=C["sidebar"],
+            anchor="w",
+        )
+        self._sidebar_bottom_path.pack(fill=tk.X, pady=(2, 0))
+        self.db_path_var.trace_add("write", lambda *_: self._refresh_sidebar_path())
+        self._refresh_sidebar_path()
+
+        # Brand header
+        top = tk.Frame(parent, bg=C["sidebar"], padx=14, pady=12)
+        top.pack(side=tk.TOP, fill=tk.X)
+        self._sidebar_top = top
         brand_row = tk.Frame(top, bg=C["sidebar"])
         brand_row.pack(fill=tk.X)
 
         self.brand_mark = tk.Label(
             brand_row,
-            text="⬡",
-            font=(self.font_ui, 18),
-            fg=C["sidebar_active"],
+            text="◆",
+            font=(self.font_ui, 16),
+            fg=C["sidebar_accent"],
             bg=C["sidebar"],
-            padx=4,
             cursor="hand2",
         )
         self.brand_mark.pack(side=tk.LEFT)
-        self.brand_mark.bind("<Button-1>", lambda _e: self._set_mode("Dashboard"))
+        self.brand_mark.bind("<Button-1>", self._on_brand_click)
 
+        brand_text = tk.Frame(brand_row, bg=C["sidebar"], cursor="hand2")
+        brand_text.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 4))
         self.brand_label = tk.Label(
-            brand_row,
-            text="Cthulu",
-            font=(self.font_ui, 15, "bold"),
+            brand_text,
+            text=APP_BRAND,
+            font=(self.font_display, 15, "bold"),
             fg=C["sidebar_active"],
             bg=C["sidebar"],
-            padx=4,
+            anchor="w",
             cursor="hand2",
         )
-        self.brand_label.pack(side=tk.LEFT)
-        self.brand_label.bind("<Button-1>", lambda _e: self._set_mode("Dashboard"))
+        self.brand_label.pack(anchor="w")
+        self.brand_tag = tk.Label(
+            brand_text,
+            text="Auto Warehouse",
+            font=(self.font_ui, 8),
+            fg=C["sidebar_text"],
+            bg=C["sidebar"],
+            anchor="w",
+            cursor="hand2",
+        )
+        self.brand_tag.pack(anchor="w")
+        for w in (brand_text, self.brand_label, self.brand_tag):
+            w.bind("<Button-1>", self._on_brand_click)
 
-        # Flat chevron — no box/border; sits clear of the brand text
         self.collapse_btn = tk.Label(
             brand_row,
             text="‹",
-            font=(self.font_ui, 18),
+            font=(self.font_ui, 17),
             fg=C["sidebar_text"],
             bg=C["sidebar"],
-            padx=6,
-            pady=0,
+            padx=4,
             cursor="hand2",
         )
         self.collapse_btn.pack(side=tk.RIGHT)
         self.collapse_btn.bind("<Button-1>", self._on_collapse_click)
         self.collapse_btn.bind(
-            "<Enter>",
-            lambda _e: self.collapse_btn.configure(fg=C["sidebar_active"]),
+            "<Enter>", lambda _e: self.collapse_btn.configure(fg=C["sidebar_active"])
         )
         self.collapse_btn.bind(
-            "<Leave>",
-            lambda _e: self.collapse_btn.configure(fg=C["sidebar_text"]),
+            "<Leave>", lambda _e: self.collapse_btn.configure(fg=C["sidebar_text"])
         )
 
-        self._sidebar_search_wrap = tk.Frame(parent, bg=C["sidebar"], padx=12, pady=8)
-        self._sidebar_search_wrap.pack(fill=tk.X)
+        # Search
+        self._sidebar_search_wrap = tk.Frame(parent, bg=C["sidebar"], padx=14, pady=0)
+        self._sidebar_search_wrap.pack(side=tk.TOP, fill=tk.X, pady=(0, 8))
         self.sidebar_search_frame = tk.Frame(
             self._sidebar_search_wrap, bg=C["sidebar_elev"], highlightthickness=0
         )
-        self.sidebar_search_frame.pack(fill=tk.X, ipady=2)
+        self.sidebar_search_frame.pack(fill=tk.X)
         tk.Label(
             self.sidebar_search_frame,
-            text=" ⌕ ",
-            font=(self.font_ui, 11),
+            text="⌕",
+            font=(self.font_ui, 12),
             fg=C["sidebar_text"],
             bg=C["sidebar_elev"],
-        ).pack(side=tk.LEFT, padx=(8, 0))
+            padx=8,
+        ).pack(side=tk.LEFT)
         self.sidebar_search_entry = tk.Entry(
             self.sidebar_search_frame,
             textvariable=self.sidebar_search,
-            font=(self.font_ui, 10),
+            font=(self.font_ui, 11),
             bg=C["sidebar_elev"],
             fg=C["sidebar_active"],
             insertbackground=C["sidebar_active"],
             relief="flat",
             highlightthickness=0,
         )
-        self.sidebar_search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6, ipady=6)
+        self.sidebar_search_entry.pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8), ipady=6
+        )
         self.sidebar_search_entry.bind("<Return>", self._on_sidebar_search)
 
+        # Fixed-size nav rows — do NOT stretch with window height
         nav = tk.Frame(parent, bg=C["sidebar"], padx=8)
-        nav.pack(fill=tk.BOTH, expand=True)
+        nav.pack(side=tk.TOP, fill=tk.X)
         self._sidebar_nav = nav
+        self._sidebar_nav_row_h = 42
+
         for name, icon in NAV_ITEMS:
-            row = tk.Frame(nav, bg=C["sidebar"], cursor="hand2")
-            row.pack(fill=tk.X, pady=2, padx=4)
+            row = tk.Frame(
+                nav,
+                bg=C["sidebar"],
+                cursor="hand2",
+                height=self._sidebar_nav_row_h,
+            )
+            row.pack(fill=tk.X, pady=1, padx=4)
+            row.pack_propagate(False)
             icon_l = tk.Label(
                 row,
                 text=icon,
@@ -719,8 +1069,9 @@ class CthuluApp(tk.Tk):
                 fg=C["sidebar_text"],
                 bg=C["sidebar"],
                 width=3,
+                anchor="center",
             )
-            icon_l.pack(side=tk.LEFT, padx=(6, 0), pady=10)
+            icon_l.pack(side=tk.LEFT, padx=(8, 4), pady=8)
             text_l = tk.Label(
                 row,
                 text=name,
@@ -729,7 +1080,7 @@ class CthuluApp(tk.Tk):
                 bg=C["sidebar"],
                 anchor="w",
             )
-            text_l.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=10)
+            text_l.pack(side=tk.LEFT, fill=tk.Y, pady=8)
             for w in (row, icon_l, text_l):
                 w.bind("<Button-1>", lambda _e, n=name: self._set_mode(n))
                 w.bind("<Enter>", lambda _e, n=name: self._nav_hover(n, True))
@@ -738,31 +1089,13 @@ class CthuluApp(tk.Tk):
             row._icon = icon_l  # type: ignore[attr-defined]
             row._text = text_l  # type: ignore[attr-defined]
 
-        self._sidebar_bottom = tk.Frame(parent, bg=C["sidebar"], padx=14, pady=16)
-        self._sidebar_bottom.pack(fill=tk.X, side=tk.BOTTOM)
-        self._sidebar_bottom_title = tk.Label(
-            self._sidebar_bottom,
-            text="Encrypted warehouse",
-            font=(self.font_ui, 8),
-            fg=C["sidebar_text"],
-            bg=C["sidebar"],
-            anchor="w",
-        )
-        self._sidebar_bottom_title.pack(fill=tk.X)
-        self._sidebar_bottom_path = tk.Label(
-            self._sidebar_bottom,
-            textvariable=self.db_path_var,
-            font=(self.font_ui, 7),
-            fg="#71717A",
-            bg=C["sidebar"],
-            anchor="w",
-            wraplength=200,
-            justify="left",
-        )
-        self._sidebar_bottom_path.pack(fill=tk.X, pady=(2, 0))
+        # Absorb leftover vertical space so nav items stay compact at the top
+        self._sidebar_spacer = tk.Frame(parent, bg=C["sidebar"])
+        self._sidebar_spacer.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        self._sidebar_animating = False
         self.after(180, self._animate_logo)
+        self.bind("<Configure>", self._on_shell_configure, add="+")
+        self.after_idle(self._fit_sidebar_nav)
 
     def _on_collapse_click(self, _event=None) -> None:
         if self._sidebar_animating:
@@ -773,7 +1106,7 @@ class CthuluApp(tk.Tk):
         """Gentle brand mark pulse — breathes in/out a few times on launch."""
         if not hasattr(self, "brand_mark"):
             return
-        sequence = [C["sidebar_active"], C["blue"], C["sidebar_active"]]
+        sequence = [C["sidebar_accent"], C["blue"], C["sidebar_accent"]]
         state = {"cycle": 0, "idx": 0}
 
         def step() -> None:
@@ -785,7 +1118,9 @@ class CthuluApp(tk.Tk):
                 state["idx"] = 0
                 if state["cycle"] >= cycles:
                     try:
-                        self.brand_mark.configure(fg=C["sidebar_active"], font=(self.font_ui, 18))
+                        self.brand_mark.configure(
+                            fg=C["sidebar_accent"], font=(self.font_ui, 16)
+                        )
                     except tk.TclError:
                         pass
                     return
@@ -801,7 +1136,7 @@ class CthuluApp(tk.Tk):
 
             def bump_font(grow: bool) -> None:
                 try:
-                    self.brand_mark.configure(font=(self.font_ui, 20 if grow else 18))
+                    self.brand_mark.configure(font=(self.font_ui, 18 if grow else 16))
                 except tk.TclError:
                     pass
 
@@ -828,28 +1163,44 @@ class CthuluApp(tk.Tk):
     def _set_sidebar_expanded_chrome(self, expanded: bool) -> None:
         """Show/hide labels & search; keep collapse button + icons always visible."""
         if expanded:
-            if not self.brand_label.winfo_ismapped():
-                self.brand_label.pack(side=tk.LEFT, after=self.brand_mark)
+            if hasattr(self, "brand_tag") and not self.brand_label.winfo_ismapped():
+                self.brand_label.master.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 4), after=self.brand_mark)
             if not self._sidebar_search_wrap.winfo_ismapped():
-                self._sidebar_search_wrap.pack(fill=tk.X, after=self._sidebar_top)
+                self._sidebar_search_wrap.pack(
+                    side=tk.TOP, fill=tk.X, after=self._sidebar_top, pady=(0, 8)
+                )
             for row in self._nav_buttons.values():
                 text = row._text  # type: ignore[attr-defined]
+                icon = row._icon  # type: ignore[attr-defined]
                 if not text.winfo_ismapped():
-                    text.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=10)
+                    text.pack(side=tk.LEFT, fill=tk.Y, pady=8)
+                icon.pack_configure(side=tk.LEFT, padx=(8, 4), pady=8)
+                row.configure(height=self._sidebar_nav_row_h)
+            self._show_sidebar_footer(True)
+            self.collapse_btn.configure(text="‹")
+            self._refresh_sidebar_path()
+        else:
+            if hasattr(self, "brand_label"):
+                self.brand_label.master.pack_forget()
+            self._sidebar_search_wrap.pack_forget()
+            for row in self._nav_buttons.values():
+                row._text.pack_forget()  # type: ignore[attr-defined]
+                row._icon.pack_configure(side=tk.LEFT, padx=0, pady=8)  # type: ignore[attr-defined]
+                row.configure(height=self._sidebar_nav_row_h)
+            self._show_sidebar_footer(False)
+            self.collapse_btn.configure(text="›")
+
+    def _show_sidebar_footer(self, show: bool) -> None:
+        self._sidebar_footer_visible = show
+        if show:
+            if not self._sidebar_bottom.winfo_ismapped():
+                self._sidebar_bottom.pack(side=tk.BOTTOM, fill=tk.X)
             if not self._sidebar_bottom_title.winfo_ismapped():
                 self._sidebar_bottom_title.pack(fill=tk.X)
             if not self._sidebar_bottom_path.winfo_ismapped():
                 self._sidebar_bottom_path.pack(fill=tk.X, pady=(2, 0))
-            self.collapse_btn.configure(text="‹")
-            self._sidebar_bottom_path.configure(wraplength=200)
         else:
-            self.brand_label.pack_forget()
-            self._sidebar_search_wrap.pack_forget()
-            for row in self._nav_buttons.values():
-                row._text.pack_forget()  # type: ignore[attr-defined]
-            self._sidebar_bottom_title.pack_forget()
-            self._sidebar_bottom_path.pack_forget()
-            self.collapse_btn.configure(text="›")
+            self._sidebar_bottom.pack_forget()
 
     def _toggle_sidebar(self) -> None:
         # Instant snap — animating width reflows the whole main pane every frame (laggy in Tk).
@@ -864,6 +1215,47 @@ class CthuluApp(tk.Tk):
         else:
             self.sidebar.configure(width=SIDEBAR_W)
             self._set_sidebar_expanded_chrome(True)
+        self.after_idle(self._fit_sidebar_nav)
+
+    def _refresh_sidebar_path(self) -> None:
+        if not hasattr(self, "_sidebar_path_display"):
+            return
+        raw = self.db_path_var.get().strip()
+        if not raw:
+            self._sidebar_path_display.set("")
+            return
+        name = Path(raw).name
+        self._sidebar_path_display.set(name if len(name) <= 30 else ("…" + name[-29:]))
+
+    def _fit_sidebar_nav(self) -> None:
+        """Keep sidebar width fixed and hide footer only on very short windows."""
+        if not hasattr(self, "sidebar"):
+            return
+        try:
+            # Width must never grow with the main window.
+            target = SIDEBAR_W_COLLAPSED if self._sidebar_collapsed else SIDEBAR_W
+            if int(self.sidebar.winfo_width()) != target:
+                self.sidebar.configure(width=target)
+            self.update_idletasks()
+            height = int(self.sidebar.winfo_height())
+            if not self._sidebar_collapsed:
+                want_footer = height >= 520
+                if want_footer and not self._sidebar_bottom.winfo_ismapped():
+                    self._show_sidebar_footer(True)
+                elif not want_footer and self._sidebar_bottom.winfo_ismapped():
+                    self._sidebar_bottom.pack_forget()
+        except tk.TclError:
+            pass
+
+    def _on_shell_configure(self, event=None) -> None:
+        if event is not None and event.widget is not self:
+            return
+        if getattr(self, "_sidebar_configure_job", None):
+            try:
+                self.after_cancel(self._sidebar_configure_job)
+            except tk.TclError:
+                pass
+        self._sidebar_configure_job = self.after(60, self._fit_sidebar_nav)
 
     def _nav_hover(self, name: str, entering: bool) -> None:
         if name == self.mode.get():
@@ -885,65 +1277,511 @@ class CthuluApp(tk.Tk):
             fg = C["sidebar_active"] if active else C["sidebar_text"]
             row.configure(bg=bg)
             row._icon.configure(bg=bg, fg=fg)  # type: ignore[attr-defined]
-            row._text.configure(
-                bg=bg, fg=fg, font=(self.font_ui, 11, "bold" if active else "normal")
-            )  # type: ignore[attr-defined]
+            # Color-only active state — avoid bold reflow/clipping
+            row._text.configure(bg=bg, fg=fg, font=(self.font_ui, 12))  # type: ignore[attr-defined]
 
     # --- Pages ---
     def _card(self, parent: tk.Misc) -> tuple[tk.Frame, tk.Frame]:
         outer = tk.Frame(
-            parent, bg=C["surface"], highlightbackground=C["line"], highlightthickness=1
+            parent,
+            bg=C["surface"],
+            highlightbackground=C["line"],
+            highlightthickness=1,
         )
+        # Soft top accent edge for polish without heavy chrome
+        accent = tk.Frame(outer, bg=C["blue_soft"], height=3)
+        accent.pack(fill=tk.X)
+        accent.pack_propagate(False)
         inner = tk.Frame(outer, bg=C["surface"], padx=16, pady=14)
         inner.pack(fill=tk.BOTH, expand=True)
         return outer, inner
 
+    def _on_brand_click(self, _event=None) -> None:
+        self._brand_clicks += 1
+        if self._brand_clicks >= 5:
+            self._brand_clicks = 0
+            messagebox.showinfo(
+                APP_SHORT,
+                f"{APP_TITLE}\n\nCreated by {_MAKER_MARK}\n\n{_MAKER_SIGN}",
+                parent=self,
+            )
+            return
+        self._set_mode("Dashboard")
+
     def _build_dashboard(self, parent: tk.Misc) -> tk.Frame:
         page = tk.Frame(parent, bg=C["bg"])
-        self.dash_cards = tk.Frame(page, bg=C["bg"])
-        self.dash_cards.pack(fill=tk.X)
+        shell = tk.Frame(page, bg=C["bg"])
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        # Whole dashboard scrolls so tables never disappear on short screens
+        canvas = tk.Canvas(shell, bg=C["bg"], highlightthickness=0, borderwidth=0)
+        scroll = self._scrollbar(shell, orient="vertical", command=canvas.yview, trough=C["bg"])
+        body = tk.Frame(canvas, bg=C["bg"])
+        body_id = canvas.create_window((0, 0), window=body, anchor="nw")
+        canvas.configure(yscrollcommand=scroll.set)
+
+        def _sync_dash(_event=None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            canvas.itemconfigure(body_id, width=max(1, canvas.winfo_width()))
+
+        body.bind("<Configure>", _sync_dash)
+        canvas.bind("<Configure>", _sync_dash)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 0))
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self._bind_mousewheel(canvas, canvas)
+        self._bind_mousewheel(body, canvas)
+        self._dash_canvas = canvas
+        self._dash_body = body
+
         self._dash_vars = {
             "items": tk.StringVar(value="—"),
             "qty": tk.StringVar(value="—"),
             "value": tk.StringVar(value="—"),
+            "sell_value": tk.StringVar(value="—"),
             "low": tk.StringVar(value="—"),
+            "alerts": tk.StringVar(value="—"),
             "locs": tk.StringVar(value="—"),
             "movs": tk.StringVar(value="—"),
+            "in_qty": tk.StringVar(value="—"),
+            "out_qty": tk.StringVar(value="—"),
+            "net": tk.StringVar(value="—"),
+            "events": tk.StringVar(value="—"),
         }
+
+        # KPI strip
+        self.dash_cards = tk.Frame(body, bg=C["bg"])
+        self.dash_cards.pack(fill=tk.X, padx=2)
         specs = [
-            ("Total SKUs", "items"),
-            ("Units on hand", "qty"),
-            ("Inventory cost value", "value"),
-            ("Low stock", "low"),
-            ("Locations", "locs"),
-            ("Movements", "movs"),
+            ("Total SKUs", "items", C["ink"]),
+            ("Units on hand", "qty", C["ink"]),
+            ("Cost value", "value", C["ink"]),
+            ("Selling value", "sell_value", C["ok"]),
+            ("At / below min", "low", C["err"]),
+            ("Stock alerts", "alerts", C["workshop"]),
+            ("Locations", "locs", C["ink"]),
+            ("All movements", "movs", C["ink"]),
         ]
-        for i, (label, key) in enumerate(specs):
+        for i, (label, key, color) in enumerate(specs):
             card, inner = self._card(self.dash_cards)
-            card.grid(row=i // 3, column=i % 3, sticky="nsew", padx=(0 if i % 3 == 0 else 8, 0), pady=(0, 8))
+            card.grid(
+                row=i // 4,
+                column=i % 4,
+                sticky="nsew",
+                padx=(0 if i % 4 == 0 else 8, 0),
+                pady=(0, 8),
+            )
             tk.Label(inner, text=label, font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]).pack(
                 anchor="w"
             )
             tk.Label(
                 inner,
                 textvariable=self._dash_vars[key],
-                font=(self.font_ui, 22, "bold"),
-                fg=C["ink"],
+                font=(self.font_ui, 18, "bold"),
+                fg=color,
                 bg=C["surface"],
-            ).pack(anchor="w", pady=(6, 0))
-        for c in range(3):
+            ).pack(anchor="w", pady=(4, 0))
+        for c in range(4):
             self.dash_cards.columnconfigure(c, weight=1, uniform="dash")
 
-        hint, hint_i = self._card(page)
-        hint.pack(fill=tk.X, pady=(8, 0))
+        # Period + movement totals — title, one filter bar, then KPIs
+        period_card, period_i = self._card(body)
+        period_card.pack(fill=tk.X, pady=(0, 10), padx=2)
+
+        head = tk.Frame(period_i, bg=C["surface"])
+        head.pack(fill=tk.X)
         tk.Label(
-            hint_i,
-            text="Scan a Sys SKU in In / Out, or browse locations in Inventory.",
-            font=(self.font_ui, 11),
+            head,
+            text="Movement overview",
+            font=(self.font_ui, 12, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            head,
+            textvariable=self.dash_period_label,
+            font=(self.font_ui, 10),
             fg=C["muted"],
             bg=C["surface"],
+        ).pack(side=tk.LEFT, padx=(10, 0))
+        refresh = tk.Label(
+            head,
+            text="Refresh",
+            font=(self.font_ui, 10),
+            fg=C["blue"],
+            bg=C["surface"],
+            padx=10,
+            pady=4,
+            cursor="hand2",
+        )
+        refresh.pack(side=tk.RIGHT)
+        refresh.bind("<Button-1>", lambda _e: self._reload_dashboard())
+        refresh.bind("<Enter>", lambda _e: refresh.configure(fg=C["blue_hover"]))
+        refresh.bind("<Leave>", lambda _e: refresh.configure(fg=C["blue"]))
+
+        # Single filter strip: period chips | date picker
+        filter_bar = tk.Frame(period_i, bg=C["bg"], padx=10, pady=10)
+        filter_bar.pack(fill=tk.X, pady=(12, 0))
+
+        period_col = tk.Frame(filter_bar, bg=C["bg"])
+        period_col.pack(side=tk.LEFT)
+        tk.Label(
+            period_col,
+            text="Period",
+            font=(self.font_ui, 8),
+            fg=C["muted"],
+            bg=C["bg"],
         ).pack(anchor="w")
+        period_btns = tk.Frame(period_col, bg=C["bg"])
+        period_btns.pack(anchor="w", pady=(4, 0))
+        self._dash_period_btns: dict[str, tk.Label] = {}
+        for key, label in (("today", "Today"), ("day", "By date"), ("all", "All time")):
+            btn = tk.Label(
+                period_btns,
+                text=label,
+                font=(self.font_ui, 10),
+                padx=12,
+                pady=6,
+                cursor="hand2",
+                bg=C["surface"],
+                fg=C["muted"],
+                highlightthickness=1,
+                highlightbackground=C["line"],
+            )
+            btn.pack(side=tk.LEFT, padx=(0, 6))
+            if key == "day":
+                btn.bind("<Button-1>", lambda _e: self._apply_dash_date())
+            else:
+                btn.bind("<Button-1>", lambda _e, p=key: self._set_dash_period(p))
+            self._dash_period_btns[key] = btn
+
+        tk.Frame(filter_bar, bg=C["line"], width=1).pack(
+            side=tk.LEFT, fill=tk.Y, padx=14, pady=2
+        )
+
+        date_col = tk.Frame(filter_bar, bg=C["bg"])
+        date_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            date_col,
+            text="Date",
+            font=(self.font_ui, 8),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(anchor="w")
+        date_row = tk.Frame(date_col, bg=C["bg"])
+        date_row.pack(anchor="w", pady=(4, 0))
+
+        def _mini_btn(parent: tk.Misc, text: str, command) -> tk.Label:
+            b = tk.Label(
+                parent,
+                text=text,
+                font=(self.font_ui, 10),
+                fg=C["ink"],
+                bg=C["surface"],
+                padx=10,
+                pady=6,
+                cursor="hand2",
+                highlightthickness=1,
+                highlightbackground=C["line"],
+            )
+            b.pack(side=tk.LEFT, padx=(0, 6))
+            b.bind("<Button-1>", lambda _e: command())
+            b.bind(
+                "<Enter>",
+                lambda _e, btn=b: btn.configure(highlightbackground=C["blue"], fg=C["blue"]),
+            )
+            b.bind(
+                "<Leave>",
+                lambda _e, btn=b: btn.configure(highlightbackground=C["line"], fg=C["ink"]),
+            )
+            return b
+
+        _mini_btn(date_row, "←", lambda: self._shift_dash_date(-1))
+        self.dash_date_entry = tk.Entry(
+            date_row,
+            textvariable=self.dash_date,
+            font=(self.font_mono, 12),
+            bg=C["surface"],
+            fg=C["ink"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=C["line"],
+            highlightcolor=C["blue"],
+            insertbackground=C["blue"],
+            width=12,
+            justify="center",
+        )
+        self.dash_date_entry.pack(side=tk.LEFT, padx=(0, 6), ipady=5)
+        self.dash_date_entry.bind("<Return>", lambda _e: self._apply_dash_date())
+        self.dash_date_entry.bind("<KP_Enter>", lambda _e: self._apply_dash_date())
+        _mini_btn(date_row, "→", lambda: self._shift_dash_date(1))
+        go = _mini_btn(date_row, "Go", self._apply_dash_date)
+        go.configure(fg=C["blue"], highlightbackground=C["blue"])
+
+        # KPI totals
+        totals = tk.Frame(period_i, bg=C["surface"])
+        totals.pack(fill=tk.X, pady=(14, 0))
+        for i, (label, key, color) in enumerate(
+            (
+                ("Received (IN)", "in_qty", C["ok"]),
+                ("Removed (OUT)", "out_qty", C["err"]),
+                ("Net", "net", C["blue"]),
+                ("Events", "events", C["ink"]),
+            )
+        ):
+            cell = tk.Frame(totals, bg=C["bg"], padx=12, pady=10)
+            cell.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 8, 0))
+            tk.Label(cell, text=label, font=(self.font_ui, 9), fg=C["muted"], bg=C["bg"]).pack(
+                anchor="w"
+            )
+            tk.Label(
+                cell,
+                textvariable=self._dash_vars[key],
+                font=(self.font_ui, 18, "bold"),
+                fg=color,
+                bg=C["bg"],
+            ).pack(anchor="w", pady=(2, 0))
+            totals.columnconfigure(i, weight=1, uniform="movkpi")
+
+        # Breakdown tables — stacked full-width so none clip off-screen
+        grids = tk.Frame(body, bg=C["bg"])
+        grids.pack(fill=tk.X, padx=2, pady=(0, 10))
+        grids.columnconfigure(0, weight=1)
+        grids.columnconfigure(1, weight=1)
+
+        self.dash_reason_tree = self._dash_tree(
+            grids,
+            title="By reason",
+            columns=("reason", "dir", "qty", "events"),
+            headings=(
+                ("reason", "Reason", 160),
+                ("dir", "Dir", 56),
+                ("qty", "Qty", 72),
+                ("events", "Events", 72),
+            ),
+            row=0,
+            column=0,
+            height=7,
+        )
+        self.dash_loc_move_tree = self._dash_tree(
+            grids,
+            title="Moved by location",
+            columns=("location", "in_qty", "out_qty", "events"),
+            headings=(
+                ("location", "Location", 160),
+                ("in_qty", "IN", 64),
+                ("out_qty", "OUT", 64),
+                ("events", "Events", 72),
+            ),
+            row=0,
+            column=1,
+            height=7,
+        )
+        self.dash_loc_stock_tree = self._dash_tree(
+            grids,
+            title="Stock by location",
+            columns=("location", "skus", "qty"),
+            headings=(
+                ("location", "Location", 220),
+                ("skus", "SKUs", 80),
+                ("qty", "Qty", 80),
+            ),
+            row=1,
+            column=0,
+            columnspan=2,
+            height=7,
+        )
+
+        alert_card, alert_i = self._card(body)
+        alert_card.pack(fill=tk.X, padx=2, pady=(0, 10))
+        alert_head = tk.Frame(alert_i, bg=C["surface"])
+        alert_head.pack(fill=tk.X)
+        tk.Label(
+            alert_head,
+            text=f"Stock alerts — zero · ≤ minimum · within +{NEAR_MIN_WITHIN} of minimum",
+            font=(self.font_ui, 11, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(side=tk.LEFT)
+        self.dash_alert_summary = tk.StringVar(value="")
+        tk.Label(
+            alert_head,
+            textvariable=self.dash_alert_summary,
+            font=(self.font_ui, 10),
+            fg=C["err"],
+            bg=C["surface"],
+        ).pack(side=tk.RIGHT)
+        acols = ("level", "sys", "sku", "description", "qty", "min", "gap", "sell", "location")
+        awrap = tk.Frame(alert_i, bg=C["surface"], height=280)
+        awrap.pack(fill=tk.X, pady=(8, 0))
+        awrap.pack_propagate(False)
+        self.dash_alert_tree = ttk.Treeview(
+            awrap,
+            columns=acols,
+            show="headings",
+            style="Inventory.Treeview",
+            selectmode="browse",
+            height=6,
+        )
+        for key, title, width in (
+            ("level", "Alert", 90),
+            ("sys", "Sys SKU", 70),
+            ("sku", "SKU", 110),
+            ("description", "Description", 200),
+            ("qty", "Qty", 48),
+            ("min", "Min", 48),
+            ("gap", "vs min", 56),
+            ("sell", "Selling", 70),
+            ("location", "Location", 100),
+        ):
+            self.dash_alert_tree.heading(key, text=title, anchor="w")
+            self.dash_alert_tree.column(key, width=width, minwidth=40, anchor="w", stretch=True)
+        self.dash_alert_tree.tag_configure("zero", foreground=C["err"])
+        self.dash_alert_tree.tag_configure("below_min", foreground=C["err"])
+        self.dash_alert_tree.tag_configure("near", foreground=C["workshop"])
+        self._wire_tree_scroll(awrap, self.dash_alert_tree, horizontal=True)
+        self.dash_alert_tree.bind("<Double-1>", self._on_dash_alert_open)
+
+        recent_card, recent_i = self._card(body)
+        recent_card.pack(fill=tk.X, padx=2, pady=(0, 16))
+        tk.Label(
+            recent_i,
+            text="Recent movements",
+            font=(self.font_ui, 11, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        rcols = ("when", "sys", "sku", "dir", "reason", "qty", "location")
+        rwrap = tk.Frame(recent_i, bg=C["surface"], height=240)
+        rwrap.pack(fill=tk.X, pady=(8, 0))
+        rwrap.pack_propagate(False)
+        self.dash_recent_tree = ttk.Treeview(
+            rwrap,
+            columns=rcols,
+            show="headings",
+            style="Inventory.Treeview",
+            selectmode="browse",
+            height=5,
+        )
+        for key, title, width in (
+            ("when", "When", 140),
+            ("sys", "Sys SKU", 80),
+            ("sku", "SKU", 110),
+            ("dir", "Dir", 44),
+            ("reason", "Reason", 90),
+            ("qty", "Qty", 48),
+            ("location", "Location", 110),
+        ):
+            self.dash_recent_tree.heading(key, text=title, anchor="w")
+            self.dash_recent_tree.column(key, width=width, minwidth=40, anchor="w", stretch=True)
+        self._wire_tree_scroll(rwrap, self.dash_recent_tree, horizontal=True)
+
+        self._refresh_dash_period_chrome()
+        self.after_idle(lambda: canvas.yview_moveto(0))
         return page
+
+    def _dash_tree(
+        self,
+        parent: tk.Misc,
+        *,
+        title: str,
+        columns: tuple[str, ...],
+        headings: tuple[tuple[str, str, int], ...],
+        row: int,
+        column: int,
+        columnspan: int = 1,
+        height: int = 7,
+    ) -> ttk.Treeview:
+        card, inner = self._card(parent)
+        card.grid(
+            row=row,
+            column=column,
+            columnspan=columnspan,
+            sticky="nsew",
+            padx=(0 if column == 0 else 8, 0),
+            pady=(0, 10),
+        )
+        tk.Label(
+            inner, text=title, font=(self.font_ui, 11, "bold"), fg=C["ink"], bg=C["surface"]
+        ).pack(anchor="w")
+        wrap = tk.Frame(inner, bg=C["surface"], height=240)
+        wrap.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        wrap.pack_propagate(False)
+        tree = ttk.Treeview(
+            wrap,
+            columns=columns,
+            show="headings",
+            style="Inventory.Treeview",
+            selectmode="browse",
+            height=height,
+        )
+        for key, heading, width in headings:
+            tree.heading(key, text=heading, anchor="w")
+            tree.column(key, width=width, minwidth=48, anchor="w", stretch=True)
+        self._wire_tree_scroll(wrap, tree, horizontal=True)
+        return tree
+
+    def _parse_dash_date(self) -> str:
+        raw = self.dash_date.get().strip()
+        if not raw:
+            raw = date.today().isoformat()
+            self.dash_date.set(raw)
+        try:
+            parsed = datetime.strptime(raw[:10], "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise InventoryError("Date must be YYYY-MM-DD.") from exc
+        iso = parsed.isoformat()
+        self.dash_date.set(iso)
+        return iso
+
+    def _set_dash_period(self, period: str) -> None:
+        if period == "all":
+            self.dash_period.set("all")
+        else:
+            self.dash_period.set("today")
+            self.dash_date.set(date.today().isoformat())
+        self._refresh_dash_period_chrome()
+        self._reload_dashboard()
+
+    def _apply_dash_date(self) -> None:
+        try:
+            self._parse_dash_date()
+        except InventoryError as exc:
+            self.status_var.set(str(exc))
+            play_error_sound(self)
+            return
+        self.dash_period.set("day")
+        self._refresh_dash_period_chrome()
+        self._reload_dashboard()
+
+    def _shift_dash_date(self, delta: int) -> None:
+        try:
+            current = datetime.strptime(self._parse_dash_date(), "%Y-%m-%d").date()
+        except InventoryError:
+            current = date.today()
+        self.dash_date.set((current + timedelta(days=delta)).isoformat())
+        self.dash_period.set("day")
+        self._refresh_dash_period_chrome()
+        self._reload_dashboard()
+
+    def _refresh_dash_period_chrome(self) -> None:
+        current = self.dash_period.get()
+        if current == "all":
+            self.dash_period_label.set("All time")
+        elif current == "day":
+            self.dash_period_label.set(f"Date · {self.dash_date.get().strip()[:10]}")
+        else:
+            self.dash_period_label.set(f"Today · {date.today().isoformat()}")
+        for key, btn in getattr(self, "_dash_period_btns", {}).items():
+            active = current == key
+            btn.configure(
+                bg=C["blue_soft"] if active else C["bg"],
+                fg=C["blue"] if active else C["muted"],
+                highlightbackground=C["blue"] if active else C["line"],
+            )
+        # Emphasize the date field when a custom day is selected
+        if hasattr(self, "dash_date_entry"):
+            accent = C["blue"] if current == "day" else C["line"]
+            self.dash_date_entry.configure(highlightbackground=accent, highlightcolor=C["blue"])
 
     def _build_move_page(self, parent: tk.Misc, kind: str) -> tk.Frame:
         page = tk.Frame(parent, bg=C["bg"])
@@ -1057,6 +1895,9 @@ class CthuluApp(tk.Tk):
             filter_row, text="Search SKU, description, location", font=(self.font_ui, 9),
             fg=C["muted"], bg=C["surface"],
         ).pack(side=tk.LEFT)
+        self._secondary_btn(filter_row, "Add SKU", self._prompt_add_sku).pack(
+            side=tk.RIGHT, padx=(10, 0)
+        )
         self.filter_entry = tk.Entry(
             filter_row,
             textvariable=self.table_filter,
@@ -1080,26 +1921,32 @@ class CthuluApp(tk.Tk):
             anchor="w",
         ).pack(fill=tk.X, pady=(0, 6))
 
-        cols = ("sys_sku", "sku", "description", "qty", "location", "type", "price")
+        cols = ("sys_sku", "sku", "description", "qty", "min", "alert", "location", "type", "cost", "price")
         tree_wrap = tk.Frame(left_i, bg=C["surface"])
         self.tree = ttk.Treeview(
             tree_wrap, columns=cols, show="headings", style="Inventory.Treeview", selectmode="browse"
         )
         headings = {
-            "sys_sku": ("Sys SKU", 80),
-            "sku": ("SKU 1", 120),
-            "description": ("Description", 220),
-            "qty": ("Qty", 60),
-            "location": ("Location", 90),
-            "type": ("Type", 90),
-            "price": ("Selling", 80),
+            "sys_sku": ("Sys SKU", 70),
+            "sku": ("SKU 1", 110),
+            "description": ("Description", 180),
+            "qty": ("Qty", 48),
+            "min": ("Min", 44),
+            "alert": ("Alert", 70),
+            "location": ("Location", 80),
+            "type": ("Type", 80),
+            "cost": ("Cost", 60),
+            "price": ("Selling", 70),
         }
         for key, (title, width) in headings.items():
             self.tree.heading(key, text=title, anchor="w")
-            self.tree.column(key, width=width, minwidth=50, anchor="w")
+            self.tree.column(key, width=width, minwidth=40, anchor="w")
         self._wire_tree_scroll(tree_wrap, self.tree).pack(fill=tk.BOTH, expand=True)
         self.tree.tag_configure("odd", background=C["surface"])
         self.tree.tag_configure("even", background=C["row_alt"])
+        self.tree.tag_configure("zero", foreground=C["err"])
+        self.tree.tag_configure("below_min", foreground=C["err"])
+        self.tree.tag_configure("near", foreground=C["workshop"])
         self.tree.tag_configure("low", foreground=C["err"])
 
         right, right_i = self._card(page)
@@ -1362,11 +2209,39 @@ class CthuluApp(tk.Tk):
 
     def _build_settings(self, parent: tk.Misc) -> tk.Frame:
         page = tk.Frame(parent, bg=C["bg"])
+        about, about_i = self._card(page)
+        about.pack(fill=tk.X, pady=(0, 10))
+        tk.Label(
+            about_i,
+            text=APP_TITLE,
+            font=(self.font_display, 14, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        tk.Label(
+            about_i,
+            text="Barcode warehouse inventory with encrypted local storage.",
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["surface"],
+        ).pack(anchor="w", pady=(4, 0))
+        tk.Label(
+            about_i,
+            text=f"Created by {_MAKER_MARK}",
+            font=(self.font_ui, 10),
+            fg=C["blue"],
+            bg=C["surface"],
+        ).pack(anchor="w", pady=(10, 0))
+
         card, inner = self._card(page)
         card.pack(fill=tk.X)
-        tk.Label(inner, text="Encrypted database", font=(self.font_ui, 12, "bold"), fg=C["ink"], bg=C["surface"]).pack(
-            anchor="w"
-        )
+        tk.Label(
+            inner,
+            text="Encrypted database",
+            font=(self.font_ui, 12, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
         tk.Label(
             inner,
             textvariable=self.db_path_var,
@@ -1379,7 +2254,7 @@ class CthuluApp(tk.Tk):
         ).pack(anchor="w", pady=(8, 12))
         tk.Label(
             inner,
-            text="Data is AES-GCM encrypted at rest and only readable through Cthulu on this machine.",
+            text=f"Data is AES-GCM encrypted at rest and only readable through {APP_SHORT} on this machine.",
             font=(self.font_ui, 10),
             fg=C["ink"],
             bg=C["surface"],
@@ -1390,7 +2265,22 @@ class CthuluApp(tk.Tk):
         row = tk.Frame(inner, bg=C["surface"])
         row.pack(anchor="w", pady=(16, 0))
         self._primary_btn(row, "Re-import seed…", self._reimport_seed).pack(side=tk.LEFT, padx=(0, 8))
+        self._secondary_btn(row, "Sync sheet prices / min…", self._sync_sheet_master).pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
         self._secondary_btn(row, "Choose seed workbook…", self._choose_seed).pack(side=tk.LEFT)
+        tk.Label(
+            inner,
+            text="Sync updates Sys SKU master data from the sheet (selling price, minimum stock, "
+            "descriptions, location, type, cost) without clearing quantities or history. "
+            "Re-import replaces everything.",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["surface"],
+            wraplength=640,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(12, 0))
         return page
 
     def _primary_btn(self, parent, text: str, command) -> tk.Label:
@@ -1453,6 +2343,16 @@ class CthuluApp(tk.Tk):
     def _set_mode(self, value: str) -> None:
         self.mode.set(value)
         self.page_title.set(value)
+        subtitles = {
+            "Dashboard": "Live warehouse overview · stock, moves, alerts",
+            "In": "Receive stock · Sys SKU → qty → invoice",
+            "Out": "Remove stock · Sys SKU → qty → reason",
+            "Inventory": "Browse SKUs, locations, and item history",
+            "Reports": "Daily movement totals and Excel export",
+            "Audit": "Full movement log across the vault",
+            "Settings": "Vault path, seed sync, and product info",
+        }
+        self.page_subtitle.set(subtitles.get(value, "Auto Warehouse Inv System"))
         self._location_filter = None
         self.location_banner.set("")
         self._refresh_nav()
@@ -1592,18 +2492,31 @@ class CthuluApp(tk.Tk):
                 self.after_idle(lambda c=canvas: c.yview_moveto(0))
         self._panel_flash(panel, error=error)
 
-    def _lbl(self, parent, text, *, size=11, weight="normal", fg=C["ink"], wrap=0) -> tk.Label:
-        arabic = contains_arabic(text)
-        shown = display_text(text)
+    def _lbl(
+        self,
+        parent,
+        text,
+        *,
+        size=11,
+        weight="normal",
+        fg=C["ink"],
+        wrap=0,
+        bg: str | None = None,
+        force_ar: bool = False,
+    ) -> tk.Label:
+        arabic = force_ar or contains_arabic(text)
+        shown = arabic_ui_text(text) if arabic else (text or "")
         font_name = self.font_ar if arabic else self.font_ui
         # Tk "bold" often breaks Arabic glyph coverage — keep regular for Arabic
-        font = (font_name, size) if arabic else (font_name, size, weight)
+        ar_size = max(size, 12) if arabic else size
+        font = (font_name, ar_size) if arabic else (font_name, size, weight)
+        fill = bg if bg is not None else C["bg"]
         return tk.Label(
             parent,
             text=shown,
             font=font,
             fg=fg,
-            bg=C["bg"],
+            bg=fill,
             anchor="e" if arabic else "w",
             justify="right" if arabic else "left",
             wraplength=wrap or 0,
@@ -1648,6 +2561,31 @@ class CthuluApp(tk.Tk):
             fg=C["blue"],
         ).pack(anchor="w", pady=(14, 0))
         self._lbl(body, result.item.description or "(no description)", size=14, weight="bold", wrap=520).pack(anchor="w", pady=(2, 0))
+        level = stock_alert_level(result.item)
+        if level == "zero":
+            self._lbl(
+                body,
+                "Stock alert · ZERO on hand",
+                size=11,
+                weight="bold",
+                fg=C["err"],
+            ).pack(anchor="w", pady=(8, 0))
+        elif level == "below_min":
+            self._lbl(
+                body,
+                f"Stock alert · on hand {result.item.qty_on_hand} ≤ minimum {result.item.min_stock}",
+                size=11,
+                weight="bold",
+                fg=C["err"],
+            ).pack(anchor="w", pady=(8, 0))
+        elif level == "near":
+            self._lbl(
+                body,
+                f"Stock watch · within +{NEAR_MIN_WITHIN} of minimum {result.item.min_stock}",
+                size=11,
+                weight="bold",
+                fg=C["workshop"],
+            ).pack(anchor="w", pady=(8, 0))
         self._field_grid(body, result.item)
         self._finish_panel(panel)
 
@@ -1662,7 +2600,23 @@ class CthuluApp(tk.Tk):
             play_error_sound(self)
 
     def _show_detail_item(self, item: Item) -> None:
-        self._render_item(self._detail_panel, item)
+        level = stock_alert_level(item)
+        badge = None
+        tone = "blue"
+        hint = None
+        if level == "zero":
+            badge = "Stock alert · ZERO on hand"
+            tone = "err"
+            hint = f"Minimum stock is {item.min_stock}. Receive stock before selling."
+        elif level == "below_min":
+            badge = "Stock alert · at or below minimum"
+            tone = "err"
+            hint = f"On hand {item.qty_on_hand} ≤ minimum {item.min_stock}."
+        elif level == "near":
+            badge = f"Stock watch · within +{NEAR_MIN_WITHIN} of minimum"
+            tone = "warn"
+            hint = f"On hand {item.qty_on_hand}, minimum {item.min_stock}."
+        self._render_item(self._detail_panel, item, badge=badge, tone=tone, hint=hint)
         self._load_item_history(item.sys_sku)
 
     def _show_detail_location(self, location: str, items: list[Item]) -> None:
@@ -1693,9 +2647,24 @@ class CthuluApp(tk.Tk):
         self._lbl(body, f"SKU 1  {item.sku}", size=10, fg=C["muted"]).pack(anchor="w", pady=(2, 0))
         if item.sku_alt and item.sku_alt != item.sku:
             self._lbl(body, f"SKU 2  {item.sku_alt}", size=9, fg=C["muted"]).pack(anchor="w")
-        self._lbl(body, item.description or "(no description)", size=14, weight="bold", wrap=360).pack(anchor="w", pady=(4, 0))
-        if item.description_ar:
-            self._lbl(body, item.description_ar, size=11, fg=C["muted"], wrap=360).pack(anchor="w", pady=(2, 0))
+        if item.description.strip():
+            self._lbl(
+                body, item.description, size=14, weight="bold", wrap=360
+            ).pack(anchor="w", pady=(6, 0))
+        elif item.description_ar:
+            ar_lbl = self._lbl(
+                body, item.description_ar, size=15, weight="bold", wrap=360, force_ar=True
+            )
+            ar_lbl.pack(anchor="e", fill=tk.X, pady=(6, 0))
+        else:
+            self._lbl(body, "(no description)", size=14, weight="bold", wrap=360).pack(
+                anchor="w", pady=(6, 0)
+            )
+        if item.description_ar and item.description.strip():
+            ar_lbl = self._lbl(
+                body, item.description_ar, size=13, fg=C["muted"], wrap=360, force_ar=True
+            )
+            ar_lbl.pack(anchor="e", fill=tk.X, pady=(4, 0))
         self._field_grid(body, item)
         if hint:
             self._lbl(body, hint, size=10, fg=C["muted"], wrap=360).pack(anchor="w", pady=(4, 0))
@@ -1704,9 +2673,19 @@ class CthuluApp(tk.Tk):
     def _field_grid(self, parent: tk.Misc, item: Item) -> None:
         grid = tk.Frame(parent, bg=C["bg"])
         grid.pack(fill=tk.X, pady=(10, 0))
+        level = stock_alert_level(item)
+        if level == "zero":
+            alert_text = "ZERO"
+        elif level == "below_min":
+            alert_text = "≤ MIN"
+        elif level == "near":
+            alert_text = f"NEAR (+{NEAR_MIN_WITHIN})"
+        else:
+            alert_text = "OK"
         fields = [
             ("On hand", str(item.qty_on_hand)),
             ("Min stock", str(item.min_stock)),
+            ("Stock alert", alert_text),
             ("Location", item.location or "—"),
             ("Type", item.item_type or "—"),
             ("Cost", f"{item.cost:g}"),
@@ -1719,7 +2698,12 @@ class CthuluApp(tk.Tk):
             cell = tk.Frame(grid, bg=C["bg"])
             cell.grid(row=r, column=c, sticky="nsew", padx=(0, 8), pady=(0, 8))
             self._lbl(cell, label.upper(), size=8, fg=C["muted"]).pack(anchor="w")
-            self._lbl(cell, value, size=12, weight="bold").pack(anchor="w", pady=(2, 0))
+            val_lbl = self._lbl(cell, value, size=12, weight="bold")
+            val_lbl.pack(
+                anchor="e" if contains_arabic(value) else "w",
+                fill=tk.X if contains_arabic(value) else tk.NONE,
+                pady=(2, 0),
+            )
 
     def _load_item_history(self, sys_sku: str) -> None:
         self.hist_tree.delete(*self.hist_tree.get_children())
@@ -1736,13 +2720,144 @@ class CthuluApp(tk.Tk):
     def _reload_dashboard(self) -> None:
         if not self.store:
             return
-        s = self.store.dashboard_stats()
+        try:
+            day = None
+            period = self.dash_period.get()
+            if period != "all":
+                day = self._parse_dash_date()
+            ov = self.store.dashboard_overview(period=period, day=day)
+        except InventoryError as exc:
+            self.status_var.set(f"Dashboard failed · {exc}")
+            play_error_sound(self)
+            return
+        s = ov.stats
         self._dash_vars["items"].set(f"{s.item_count:,}")
         self._dash_vars["qty"].set(f"{s.total_qty:,}")
         self._dash_vars["value"].set(f"{s.inventory_value:,.2f}")
-        self._dash_vars["low"].set(f"{s.low_stock_count:,}")
+        self._dash_vars["sell_value"].set(f"{ov.inventory_sell_value:,.2f}")
+        self._dash_vars["low"].set(f"{ov.zero_count + ov.below_min_count:,}")
+        self._dash_vars["alerts"].set(f"{len(ov.stock_alerts):,}")
         self._dash_vars["locs"].set(f"{s.location_count:,}")
         self._dash_vars["movs"].set(f"{s.movement_count:,}")
+        self._dash_vars["in_qty"].set(f"{ov.in_qty:,}")
+        self._dash_vars["out_qty"].set(f"{ov.out_qty:,}")
+        self._dash_vars["net"].set(f"{ov.in_qty - ov.out_qty:,}")
+        self._dash_vars["events"].set(f"{ov.in_count + ov.out_count:,}")
+        if ov.period == "all":
+            self.dash_period_label.set("All time")
+        elif ov.period == "day":
+            self.dash_period.set("day")
+            self.dash_date.set(ov.day)
+            self.dash_period_label.set(f"Date · {ov.day}")
+        else:
+            self.dash_period.set("today")
+            self.dash_date.set(ov.day)
+            self.dash_period_label.set(f"Today · {ov.day}")
+        self._refresh_dash_period_chrome()
+        self.dash_alert_summary.set(
+            f"{ov.zero_count} zero · {ov.below_min_count} ≤ min · "
+            f"{ov.near_min_count} near (+{NEAR_MIN_WITHIN})"
+        )
+
+        self.dash_reason_tree.delete(*self.dash_reason_tree.get_children())
+        for r in ov.reasons:
+            self.dash_reason_tree.insert(
+                "",
+                tk.END,
+                values=(r.reason, r.direction, r.qty, r.events),
+            )
+        if not ov.reasons:
+            self.dash_reason_tree.insert("", tk.END, values=("No movements", "", "", ""))
+
+        self.dash_loc_move_tree.delete(*self.dash_loc_move_tree.get_children())
+        for loc in ov.locations_moved:
+            label = (
+                arabic_ui_text(loc.location)
+                if contains_arabic(loc.location)
+                else loc.location
+            )
+            self.dash_loc_move_tree.insert(
+                "",
+                tk.END,
+                values=(label, loc.in_qty, loc.out_qty, loc.events),
+            )
+        if not ov.locations_moved:
+            self.dash_loc_move_tree.insert("", tk.END, values=("No movements", "", "", ""))
+
+        self.dash_loc_stock_tree.delete(*self.dash_loc_stock_tree.get_children())
+        for loc in ov.locations_stock:
+            label = (
+                arabic_ui_text(loc.location)
+                if contains_arabic(loc.location)
+                else loc.location
+            )
+            self.dash_loc_stock_tree.insert(
+                "",
+                tk.END,
+                values=(label, loc.sku_count, loc.qty),
+            )
+
+        level_labels = {
+            "zero": "ZERO",
+            "below_min": "≤ MIN",
+            "near": f"NEAR +{NEAR_MIN_WITHIN}",
+        }
+        self.dash_alert_tree.delete(*self.dash_alert_tree.get_children())
+        for alert in ov.stock_alerts:
+            item = alert.item
+            desc = item.description.strip() or arabic_ui_text(item.description_ar)
+            loc = arabic_ui_text(item.location) if contains_arabic(item.location) else item.location
+            gap = alert.gap
+            gap_text = f"{gap:+d}" if gap != 0 else "0"
+            self.dash_alert_tree.insert(
+                "",
+                tk.END,
+                iid=item.sys_sku,
+                values=(
+                    level_labels.get(alert.level, alert.level),
+                    item.sys_sku,
+                    item.sku,
+                    desc,
+                    item.qty_on_hand,
+                    item.min_stock,
+                    gap_text,
+                    f"{item.selling_price:g}",
+                    loc or "—",
+                ),
+                tags=(alert.level,),
+            )
+        if not ov.stock_alerts:
+            self.dash_alert_tree.insert(
+                "", tk.END, values=("All clear", "", "", "No zero / low / near-min SKUs", "", "", "", "", "")
+            )
+
+        self.dash_recent_tree.delete(*self.dash_recent_tree.get_children())
+        for m in ov.recent:
+            loc = arabic_ui_text(m.location) if contains_arabic(m.location) else m.location
+            self.dash_recent_tree.insert(
+                "",
+                tk.END,
+                values=(m.timestamp, m.sys_sku, m.sku, m.direction, m.reason, m.qty, loc),
+            )
+        alert_bit = (
+            f" · alerts {len(ov.stock_alerts)}"
+            if ov.stock_alerts
+            else " · stock OK"
+        )
+        self.status_var.set(
+            f"Dashboard · {self.dash_period_label.get()} · "
+            f"IN {ov.in_qty} / OUT {ov.out_qty}{alert_bit}"
+        )
+
+    def _on_dash_alert_open(self, _event=None) -> None:
+        selected = self.dash_alert_tree.selection()
+        if not selected or not self.store:
+            return
+        item = self.store.get_by_sys_sku(selected[0])
+        if not item:
+            return
+        self._set_mode("Inventory")
+        self._select_item(item)
 
     def _reload_table(self) -> None:
         if not self.store:
@@ -1776,12 +2891,26 @@ class CthuluApp(tk.Tk):
             ]
         for idx, item in enumerate(rows):
             tags = ["even" if idx % 2 else "odd"]
-            if item.qty_on_hand <= item.min_stock:
-                tags.append("low")
-            # Prefer English in the grid; fall back to shaped Arabic if EN missing
-            desc = item.description.strip() or display_text(item.description_ar)
-            loc = display_text(item.location) if contains_arabic(item.location) else item.location
-            typ = display_text(item.item_type) if contains_arabic(item.item_type) else item.item_type
+            level = stock_alert_level(item)
+            if level:
+                tags.append(level)
+            if level == "zero":
+                alert = "ZERO"
+            elif level == "below_min":
+                alert = "≤ MIN"
+            elif level == "near":
+                alert = f"NEAR +{NEAR_MIN_WITHIN}"
+            else:
+                alert = ""
+            # Prefer English; fall back to shaped Arabic so Treeview stays readable
+            if item.description.strip():
+                desc = item.description.strip()
+            elif item.description_ar:
+                desc = arabic_ui_text(item.description_ar)
+            else:
+                desc = ""
+            loc = arabic_ui_text(item.location) if contains_arabic(item.location) else (item.location or "")
+            typ = arabic_ui_text(item.item_type) if contains_arabic(item.item_type) else (item.item_type or "")
             self.tree.insert(
                 "",
                 tk.END,
@@ -1791,8 +2920,11 @@ class CthuluApp(tk.Tk):
                     item.sku,
                     desc,
                     item.qty_on_hand,
+                    item.min_stock,
+                    alert,
                     loc,
                     typ,
+                    f"{item.cost:g}",
                     f"{item.selling_price:g}",
                 ),
                 tags=tuple(tags),
@@ -1910,7 +3042,7 @@ class CthuluApp(tk.Tk):
             title=f"{APP_TITLE} — export daily report",
             defaultextension=".xlsx",
             filetypes=[("Excel workbooks", "*.xlsx"), ("All files", "*.*")],
-            initialfile=f"Cthulu-report-{day}.xlsx",
+            initialfile=f"Synergy-report-{day}.xlsx",
             parent=self,
         )
         if not path:
@@ -1988,11 +3120,48 @@ class CthuluApp(tk.Tk):
             parent=self,
         ):
             return
-        seed = DEFAULT_SEED if DEFAULT_SEED.exists() else None
+        seed = Path(__file__).resolve().parent / "For qais.xlsx"
+        if not seed.exists():
+            seed = DEFAULT_SEED if DEFAULT_SEED.exists() else None
         if seed is None:
             self._choose_seed()
             return
         self._do_reimport(seed)
+
+    def _sync_sheet_master(self) -> None:
+        if not self.store:
+            return
+        seed = Path(__file__).resolve().parent / "For qais.xlsx"
+        if not seed.exists():
+            seed = DEFAULT_SEED if DEFAULT_SEED.exists() else None
+        if seed is None or not seed.exists():
+            path = filedialog.askopenfilename(
+                parent=self,
+                title="Choose seed workbook",
+                filetypes=[("Excel", "*.xlsx"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            seed = Path(path)
+        try:
+            n = self.store.sync_master_from_workbook(seed)
+            self._reload_dashboard()
+            self._reload_table()
+            alerts = self.store.list_stock_alerts()
+            self.status_var.set(
+                f"Synced {n} SKUs from {seed.name} · alerts {len(alerts)}"
+            )
+            messagebox.showinfo(
+                APP_TITLE,
+                f"Synced {n} SKUs from {seed.name}.\n"
+                f"Selling price, minimum stock, and other sheet fields updated.\n"
+                f"Quantities and history kept.\n\n"
+                f"Stock alerts now: {len(alerts)} "
+                f"(zero / ≤ min / near +{NEAR_MIN_WITHIN}).",
+                parent=self,
+            )
+        except InventoryError as exc:
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
 
     def _do_reimport(self, path: Path) -> None:
         if not self.store:
@@ -2131,7 +3300,20 @@ class CthuluApp(tk.Tk):
             item.sys_sku, "IN", "Receiving", qty, invoice_no=invoice
         )
         self._show_result_movement(result)
-        self.status_var.set(f"IN {qty} × Sys {item.sys_sku} · INV {invoice}")
+        self.status_var.set(
+            f"IN {qty} × Sys {item.sys_sku} · INV {invoice}"
+            f"{self._stock_alert_status_suffix(result.item)}"
+        )
+
+    def _stock_alert_status_suffix(self, item: Item) -> str:
+        level = stock_alert_level(item)
+        if level == "zero":
+            return " · ALERT zero stock"
+        if level == "below_min":
+            return f" · ALERT ≤ min ({item.min_stock})"
+        if level == "near":
+            return f" · watch near min (+{NEAR_MIN_WITHIN})"
+        return ""
 
     def _run_out_flow(self, item: Item) -> None:
         assert self.store is not None
@@ -2174,85 +3356,446 @@ class CthuluApp(tk.Tk):
             self.status_var.set("Out blocked")
             return
         self._show_result_movement(result)
-        self.status_var.set(f"OUT/{reason} {qty} × Sys {item.sys_sku}")
+        self.status_var.set(
+            f"OUT/{reason} {qty} × Sys {item.sys_sku}"
+            f"{self._stock_alert_status_suffix(result.item)}"
+        )
+        level = stock_alert_level(result.item)
+        if level in {"zero", "below_min"}:
+            play_error_sound(self)
 
     # --- Modals ---
+    def _fit_main_window(self) -> None:
+        """Size the shell to the current display instead of a fixed desktop geometry."""
+        self.update_idletasks()
+        sw = max(640, int(self.winfo_screenwidth()))
+        sh = max(480, int(self.winfo_screenheight()))
+        usable_w = max(640, sw - 48)
+        usable_h = max(480, sh - 96)
+        w = min(1180, usable_w)
+        h = min(760, usable_h)
+        self.minsize(min(720, usable_w), min(480, usable_h))
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 3)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _place_modal(
+        self, win: tk.Toplevel, preferred_w: int, preferred_h: int
+    ) -> tuple[int, int, int, int]:
+        """Clamp a modal to the screen and center it on the parent window."""
+        self.update_idletasks()
+        sw = max(320, int(self.winfo_screenwidth()))
+        sh = max(280, int(self.winfo_screenheight()))
+        margin = 16
+        w = min(preferred_w, max(300, sw - margin * 2))
+        h = min(preferred_h, max(260, sh - margin * 2))
+        px = int(self.winfo_rootx())
+        py = int(self.winfo_rooty())
+        pw = max(int(self.winfo_width()), 1)
+        ph = max(int(self.winfo_height()), 1)
+        x = px + (pw - w) // 2
+        y = py + (ph - h) // 2
+        x = min(max(margin, x), max(margin, sw - w - margin))
+        y = min(max(margin, y), max(margin, sh - h - margin))
+        win.geometry(f"{w}x{h}+{x}+{y}")
+        win.minsize(min(320, w), min(220, h))
+        return w, h, x, y
+
+    def _fit_modal(self, win: tk.Toplevel, preferred_w: int) -> tuple[int, int, int, int]:
+        """Resize modal to its packed content, then clamp/center on screen."""
+        win.update_idletasks()
+        sw = max(320, int(self.winfo_screenwidth()))
+        sh = max(280, int(self.winfo_screenheight()))
+        margin = 16
+        req_w = max(preferred_w, int(win.winfo_reqwidth()))
+        req_h = max(200, int(win.winfo_reqheight()))
+        w = min(req_w + 8, max(300, sw - margin * 2))
+        h = min(req_h + 8, max(220, sh - margin * 2))
+        px = int(self.winfo_rootx())
+        py = int(self.winfo_rooty())
+        pw = max(int(self.winfo_width()), 1)
+        ph = max(int(self.winfo_height()), 1)
+        x = px + (pw - w) // 2
+        y = py + (ph - h) // 2
+        x = min(max(margin, x), max(margin, sw - w - margin))
+        y = min(max(margin, y), max(margin, sh - h - margin))
+        win.geometry(f"{w}x{h}+{x}+{y}")
+        win.minsize(min(320, w), min(200, h))
+        return w, h, x, y
+
     def _fade_modal(self, win: tk.Toplevel, *, w: int, h: int, x: int, y: int) -> None:
+        """Fade opacity only — do not fight geometry (avoids clipping controls)."""
         try:
             win.attributes("-alpha", 0.0)
         except tk.TclError:
             return
 
         def tick(step: int = 0) -> None:
-            alpha = _ease_in_out(min(1.0, step / 16))
+            alpha = _ease_in_out(min(1.0, step / 12))
             try:
                 win.attributes("-alpha", alpha)
             except tk.TclError:
                 return
-            rise = y - int(22 * _ease_out(alpha))
-            win.geometry(f"{w}x{h}+{max(0, x)}+{max(0, rise)}")
-            if step < 16:
-                win.after(22, lambda: tick(step + 1))
+            if step < 12:
+                win.after(18, lambda: tick(step + 1))
 
         win.after(10, tick)
+
+    def _modal_choice_btn(
+        self,
+        parent: tk.Misc,
+        *,
+        title: str,
+        subtitle: str,
+        color: str,
+        command,
+        key_hint: str = "",
+    ) -> tk.Label:
+        """Compact single-line choice — keeps popups short enough to fit without scroll."""
+        if key_hint and subtitle:
+            label = f"{key_hint}   {title}  —  {subtitle}"
+        elif key_hint:
+            label = f"{key_hint}   {title}"
+        elif subtitle:
+            label = f"{title}  —  {subtitle}"
+        else:
+            label = title
+        btn = tk.Label(
+            parent,
+            text=label,
+            font=(self.font_ui, 13, "bold"),
+            fg=color,
+            bg=C["surface"],
+            anchor="w",
+            justify="left",
+            padx=14,
+            pady=10,
+            cursor="hand2",
+            highlightthickness=1,
+            highlightbackground=C["line"],
+        )
+        btn.pack(fill=tk.X, pady=(0, 6))
+        btn.bind("<Button-1>", lambda _e: command())
+        btn.bind("<Enter>", lambda _e, b=btn, c=color: b.configure(highlightbackground=c))
+        btn.bind("<Leave>", lambda _e, b=btn: b.configure(highlightbackground=C["line"]))
+        return btn
+
+    def _modal_confirm_row(
+        self,
+        parent: tk.Misc,
+        *,
+        on_confirm,
+        on_cancel,
+        confirm_text: str = "Confirm",
+    ) -> tk.Frame:
+        """Equal Confirm / Cancel row sized to fit without scrolling."""
+        row = tk.Frame(parent, bg=C["surface"])
+        row.pack(fill=tk.X, pady=(12, 0))
+        left = tk.Frame(row, bg=C["surface"])
+        right = tk.Frame(row, bg=C["surface"])
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6, 0))
+
+        def _compact(parent_f: tk.Misc, text: str, command, *, primary: bool) -> tk.Label:
+            btn = tk.Label(
+                parent_f,
+                text=text,
+                font=(self.font_ui, 12, "bold" if primary else "normal"),
+                bg=C["blue"] if primary else C["surface"],
+                fg="#FFFFFF" if primary else C["ink"],
+                padx=16,
+                pady=10,
+                cursor="hand2",
+                highlightthickness=0 if primary else 1,
+                highlightbackground=C["line"],
+            )
+            btn.pack(fill=tk.X)
+            btn.bind("<Button-1>", lambda _e: command())
+            if primary:
+                btn.bind("<Enter>", lambda _e: btn.configure(bg=C["blue_hover"]))
+                btn.bind("<Leave>", lambda _e: btn.configure(bg=C["blue"]))
+            else:
+                btn.bind(
+                    "<Enter>",
+                    lambda _e: btn.configure(highlightbackground=C["blue"], fg=C["blue"]),
+                )
+                btn.bind(
+                    "<Leave>",
+                    lambda _e: btn.configure(highlightbackground=C["line"], fg=C["ink"]),
+                )
+            return btn
+
+        _compact(left, confirm_text, on_confirm, primary=True)
+        _compact(right, "Cancel", on_cancel, primary=False)
+        return row
+
+    def _item_blurb(self, item: Item) -> tuple[str, str]:
+        """English + Arabic lines for modal headers (trimmed for compact popups)."""
+        desc = (item.description or "").strip()
+        if contains_arabic(desc):
+            desc = arabic_ui_text(desc)
+        if len(desc) > 72:
+            desc = desc[:69].rstrip() + "…"
+        ar = arabic_ui_text(item.description_ar) if item.description_ar else ""
+        if len(ar) > 48:
+            ar = ar[:45].rstrip() + "…"
+        return desc, ar
+
+    def _open_action_modal(
+        self, title: str, preferred_w: int, preferred_h: int
+    ) -> tuple[tk.Toplevel, tk.Frame, tk.Frame, int]:
+        """Compact modal shell — no scrollbar; content is sized to fit."""
+        win = tk.Toplevel(self)
+        win.title(title)
+        win.configure(bg=C["surface"])
+        win.transient(self)
+        win.grab_set()
+        win.resizable(False, False)
+        w, _h, _x, _y = self._place_modal(win, preferred_w, preferred_h)
+
+        shell = tk.Frame(win, bg=C["surface"], padx=20, pady=14)
+        shell.pack(fill=tk.BOTH, expand=True)
+        body = tk.Frame(shell, bg=C["surface"])
+        body.pack(fill=tk.BOTH, expand=True)
+        footer = tk.Frame(shell, bg=C["surface"])
+        footer.pack(fill=tk.X, pady=(8, 0))
+        return win, body, footer, w
+
+    def _finish_action_modal(
+        self,
+        win: tk.Toplevel,
+        *,
+        preferred_w: int,
+        body: tk.Frame | None = None,
+        canvas: tk.Canvas | None = None,
+        footer: tk.Frame | None = None,
+    ) -> tuple[int, int, int, int]:
+        """Size the popup tightly to its content — no internal scroll."""
+        win.update_idletasks()
+        return self._fit_modal(win, preferred_w)
+
+    def _prompt_add_sku(self) -> None:
+        """Modal form to create a single warehouse SKU with full item fields."""
+        if not self.store:
+            self.status_var.set("Warehouse not open.")
+            return
+        if self._modal_open:
+            return
+        self._modal_open = True
+        saved: dict[str, Item | None] = {"item": None}
+
+        win = tk.Toplevel(self)
+        win.title("Add SKU")
+        win.configure(bg=C["surface"])
+        win.transient(self)
+        win.grab_set()
+        win.resizable(True, True)
+        w, h, x, y = self._place_modal(win, 520, 640)
+        self._fade_modal(win, w=w, h=h, x=x, y=y)
+
+        pad = tk.Frame(win, bg=C["surface"], padx=20, pady=14)
+        pad.pack(fill=tk.BOTH, expand=True)
+        tk.Label(
+            pad,
+            text="Add individual SKU",
+            font=(self.font_ui, 16, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        hint = tk.Label(
+            pad,
+            text="Enter the item details. Sys SKU is optional — leave blank to auto-generate.",
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["surface"],
+            wraplength=max(260, w - 56),
+            justify="left",
+            anchor="w",
+        )
+        hint.pack(anchor="w", pady=(4, 8))
+
+        # Scrollable form body so short screens still show every field
+        body = tk.Frame(pad, bg=C["surface"])
+        body.pack(fill=tk.BOTH, expand=True)
+        canvas = tk.Canvas(body, bg=C["surface"], highlightthickness=0, borderwidth=0)
+        scroll = self._scrollbar(body, orient="vertical", command=canvas.yview, trough=C["surface"])
+        form = tk.Frame(canvas, bg=C["surface"])
+        form_id = canvas.create_window((0, 0), window=form, anchor="nw")
+        canvas.configure(yscrollcommand=scroll.set)
+
+        def _sync_scroll(_event=None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            canvas.itemconfigure(form_id, width=max(1, canvas.winfo_width()))
+
+        form.bind("<Configure>", _sync_scroll)
+        canvas.bind("<Configure>", _sync_scroll)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 0))
+        self._bind_mousewheel(canvas, canvas)
+
+        form.columnconfigure(1, weight=1)
+        fields: list[tuple[str, str, str]] = [
+            ("sys_sku", "Sys SKU", ""),
+            ("sku", "SKU 1 *", ""),
+            ("sku_alt", "SKU 2", ""),
+            ("description", "Description (English)", ""),
+            ("description_ar", "Description (Arabic)", ""),
+            ("location", "Location", ""),
+            ("item_type", "Type", ""),
+            ("qty_on_hand", "Opening qty", "0"),
+            ("cost", "Unit cost", "0"),
+            ("selling_price", "Selling price", "0"),
+            ("min_stock", "Minimum stock", "0"),
+        ]
+        vars_map: dict[str, tk.StringVar] = {}
+        entries: dict[str, tk.Entry] = {}
+        numeric = {"sys_sku", "sku", "sku_alt", "qty_on_hand", "cost", "selling_price", "min_stock"}
+        for row_i, (key, label, default) in enumerate(fields):
+            tk.Label(
+                form,
+                text=label,
+                font=(self.font_ui, 9),
+                fg=C["muted"],
+                bg=C["surface"],
+                anchor="w",
+            ).grid(row=row_i, column=0, sticky="w", pady=4, padx=(0, 12))
+            var = tk.StringVar(value=default)
+            vars_map[key] = var
+            if key == "description_ar":
+                entry_font = (self.font_ar, 13)
+                justify = "right"
+            elif key in numeric:
+                entry_font = (self.font_mono, 11)
+                justify = "left"
+            else:
+                entry_font = (self.font_ui, 11)
+                justify = "left"
+            entry = tk.Entry(
+                form,
+                textvariable=var,
+                font=entry_font,
+                bg=C["surface"],
+                fg=C["ink"],
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=C["line"],
+                highlightcolor=C["blue"],
+                insertbackground=C["blue"],
+                justify=justify,
+            )
+            entry.grid(row=row_i, column=1, sticky="ew", pady=4, ipady=5)
+            entries[key] = entry
+
+        footer = tk.Frame(pad, bg=C["surface"])
+        footer.pack(fill=tk.X, pady=(8, 0))
+        err_var = tk.StringVar(value="")
+        tk.Label(
+            footer, textvariable=err_var, font=(self.font_ui, 9), fg=C["err"], bg=C["surface"]
+        ).pack(anchor="w")
+
+        def cancel(_event=None) -> None:
+            saved["item"] = None
+            win.destroy()
+
+        def confirm(_event=None) -> None:
+            if not self.store:
+                err_var.set("Warehouse not open.")
+                play_error_sound(self)
+                return
+            try:
+                item = self.store.add_item(
+                    sys_sku=vars_map["sys_sku"].get(),
+                    sku=vars_map["sku"].get(),
+                    sku_alt=vars_map["sku_alt"].get(),
+                    description=vars_map["description"].get(),
+                    description_ar=vars_map["description_ar"].get(),
+                    location=vars_map["location"].get(),
+                    item_type=vars_map["item_type"].get(),
+                    qty_on_hand=vars_map["qty_on_hand"].get(),
+                    cost=vars_map["cost"].get(),
+                    selling_price=vars_map["selling_price"].get(),
+                    min_stock=vars_map["min_stock"].get(),
+                )
+            except InventoryError as exc:
+                err_var.set(str(exc))
+                play_error_sound(self)
+                return
+            saved["item"] = item
+            win.destroy()
+
+        btns = tk.Frame(footer, bg=C["surface"])
+        btns.pack(fill=tk.X, pady=(8, 0))
+        self._primary_btn(btns, "Save SKU", confirm).pack(side=tk.LEFT)
+        self._secondary_btn(btns, "Cancel", cancel).pack(side=tk.LEFT, padx=(10, 0))
+        tk.Label(
+            footer,
+            text="SKU 1 is required  ·  Enter saves  ·  Esc cancels",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["surface"],
+        ).pack(anchor="w", pady=(8, 0))
+
+        for entry in entries.values():
+            entry.bind("<Return>", confirm)
+            entry.bind("<KP_Enter>", confirm)
+        win.bind("<Escape>", cancel)
+        win.protocol("WM_DELETE_WINDOW", cancel)
+        win.after(30, lambda: (entries["sku"].focus_force()))
+        self.wait_window(win)
+        self._modal_open = False
+
+        item = saved["item"]
+        if item is None:
+            self.status_var.set("Add SKU cancelled")
+            return
+        self._reload_table()
+        self._select_item(item)
+        self.status_var.set(f"Added · Sys {item.sys_sku}  ·  {item.sku}")
 
     def _prompt_in_or_out(self, item: Item) -> str | None:
         """Ask for In / Out when the user hasn't selected a move mode yet."""
         self._modal_open = True
         chosen: dict[str, str | None] = {"value": None}
-        win = tk.Toplevel(self)
-        win.title("Choose action")
-        win.configure(bg=C["surface"])
-        win.transient(self)
-        win.grab_set()
-        win.resizable(False, False)
-        self.update_idletasks()
-        w, h = 440, 380
-        x = self.winfo_rootx() + (self.winfo_width() - w) // 2
-        y = self.winfo_rooty() + (self.winfo_height() - h) // 2
-        win.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
-        self._fade_modal(win, w=w, h=h, x=x, y=y)
+        preferred_w = 460
+        win, body, footer, w = self._open_action_modal("Choose action", preferred_w, 440)
+        wrap = max(240, w - 56)
+        desc, ar = self._item_blurb(item)
 
-        pad = tk.Frame(win, bg=C["surface"], padx=24, pady=20)
-        pad.pack(fill=tk.BOTH, expand=True)
         tk.Label(
-            pad,
+            body,
             text="In or Out?",
-            font=(self.font_ui, 18, "bold"),
+            font=(self.font_ui, 16, "bold"),
             fg=C["ink"],
             bg=C["surface"],
         ).pack(anchor="w")
-        desc = item.description or ""
-        if contains_arabic(desc):
-            desc = display_text(desc)
         tk.Label(
-            pad,
-            text=f"Sys {item.sys_sku}  ·  {item.sku}  ·  {desc}",
-            font=(self.font_ui, 11),
+            body,
+            text=f"Sys {item.sys_sku}  ·  {item.sku}" + (f"  ·  {desc}" if desc else ""),
+            font=(self.font_ui, 10),
             fg=C["muted"],
             bg=C["surface"],
-            wraplength=380,
+            wraplength=wrap,
             justify="left",
             anchor="w",
-        ).pack(anchor="w", pady=(6, 4))
-        if item.description_ar:
+        ).pack(anchor="w", pady=(4, 2))
+        if ar:
             tk.Label(
-                pad,
-                text=display_text(item.description_ar),
+                body,
+                text=ar,
                 font=(self.font_ar, 11),
                 fg=C["muted"],
                 bg=C["surface"],
                 anchor="e",
                 justify="right",
-                wraplength=380,
-            ).pack(anchor="e", pady=(0, 8))
+                wraplength=wrap,
+            ).pack(anchor="e")
         tk.Label(
-            pad,
+            body,
             text=f"On hand {item.qty_on_hand}  ·  {item.location or 'no location'}",
             font=(self.font_ui, 10),
             fg=C["ink"],
             bg=C["surface"],
-        ).pack(anchor="w", pady=(0, 16))
+        ).pack(anchor="w", pady=(4, 10))
 
         def pick(value: str) -> None:
             chosen["value"] = value
@@ -2262,46 +3805,40 @@ class CthuluApp(tk.Tk):
             chosen["value"] = None
             win.destroy()
 
-        buttons = tk.Frame(pad, bg=C["surface"])
+        buttons = tk.Frame(body, bg=C["surface"])
         buttons.pack(fill=tk.X)
-        options = (
-            ("1", "In", "Receive stock", C["ok"]),
-            ("2", "Out", "Remove stock", C["workshop"]),
-            ("3", "View", "Details only — no stock change", C["blue"]),
+        self._modal_choice_btn(
+            buttons,
+            title="In",
+            subtitle="Receive stock",
+            color=C["ok"],
+            command=lambda: pick("In"),
+            key_hint="1",
         )
-        for key, value, subtitle, color in options:
-            btn = tk.Label(
-                buttons,
-                text=f"{key}    {value}\n{subtitle}",
-                font=(self.font_ui, 14, "bold"),
-                fg=color,
-                bg=C["surface"],
-                anchor="w",
-                justify="left",
-                padx=12,
-                pady=12,
-                cursor="hand2",
-                highlightthickness=1,
-                highlightbackground=C["line"],
-            )
-            btn.pack(fill=tk.X, pady=(0, 10))
-            btn.bind("<Button-1>", lambda _e, v=value: pick(v))
-            btn.bind(
-                "<Enter>",
-                lambda _e, b=btn, c=color: b.configure(highlightbackground=c),
-            )
-            btn.bind(
-                "<Leave>",
-                lambda _e, b=btn: b.configure(highlightbackground=C["line"]),
-            )
+        self._modal_choice_btn(
+            buttons,
+            title="Out",
+            subtitle="Remove stock",
+            color=C["workshop"],
+            command=lambda: pick("Out"),
+            key_hint="2",
+        )
+        self._modal_choice_btn(
+            buttons,
+            title="View",
+            subtitle="Details only — no stock change",
+            color=C["blue"],
+            command=lambda: pick("View"),
+            key_hint="3",
+        )
 
         tk.Label(
-            pad,
-            text="Numpad / keys:  1 In   2 Out   3 View   ·   Esc cancel",
+            footer,
+            text="Keys: 1 In · 2 Out · 3 View · Esc cancel",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=C["surface"],
-        ).pack(anchor="w", pady=(4, 0))
+        ).pack(anchor="w")
 
         key_map = {
             "1": "In",
@@ -2324,6 +3861,8 @@ class CthuluApp(tk.Tk):
 
         win.bind("<Key>", on_key)
         win.protocol("WM_DELETE_WINDOW", cancel)
+        w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
+        self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(40, win.focus_force)
         self.wait_window(win)
         self._modal_open = False
@@ -2332,41 +3871,68 @@ class CthuluApp(tk.Tk):
     def _prompt_qty(self, item: Item, *, direction: str) -> int | None:
         self._modal_open = True
         result: dict[str, int | None] = {"value": None}
-        win = tk.Toplevel(self)
-        win.title("Quantity — Receiving" if direction == "IN" else "Quantity — Out")
-        win.configure(bg=C["surface"])
-        win.transient(self)
-        win.grab_set()
-        win.resizable(False, False)
-        self.update_idletasks()
-        w, h = 440, 340
-        x = self.winfo_rootx() + (self.winfo_width() - w) // 2
-        y = self.winfo_rooty() + (self.winfo_height() - h) // 2
-        win.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
-        self._fade_modal(win, w=w, h=h, x=x, y=y)
-
-        pad = tk.Frame(win, bg=C["surface"], padx=24, pady=20)
-        pad.pack(fill=tk.BOTH, expand=True)
+        preferred_w = 460
+        title = "Quantity — Receiving" if direction == "IN" else "Quantity — Out"
+        win, body, footer, w = self._open_action_modal(title, preferred_w, 380)
+        wrap = max(240, w - 56)
         action = "receive" if direction == "IN" else "remove"
-        tk.Label(pad, text=f"How many to {action}?", font=(self.font_ui, 16, "bold"), fg=C["ink"], bg=C["surface"]).pack(anchor="w")
+        desc, ar = self._item_blurb(item)
+
         tk.Label(
-            pad, text=f"Sys {item.sys_sku}  ·  {item.sku}  ·  {item.description}", font=(self.font_ui, 11),
-            fg=C["muted"], bg=C["surface"], wraplength=360, justify="left", anchor="w",
+            body,
+            text=f"How many to {action}?",
+            font=(self.font_ui, 16, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=f"Sys {item.sys_sku}  ·  {item.sku}" + (f"  ·  {desc}" if desc else ""),
+            font=(self.font_ui, 11),
+            fg=C["muted"],
+            bg=C["surface"],
+            wraplength=wrap,
+            justify="left",
+            anchor="w",
         ).pack(anchor="w", pady=(6, 0))
+        if ar:
+            tk.Label(
+                body,
+                text=ar,
+                font=(self.font_ar, 11),
+                fg=C["muted"],
+                bg=C["surface"],
+                anchor="e",
+                justify="right",
+                wraplength=wrap,
+            ).pack(anchor="e")
         tk.Label(
-            pad, text=f"On hand: {item.qty_on_hand}  ·  {item.location or 'no location'}",
-            font=(self.font_ui, 10), fg=C["ink"], bg=C["surface"],
-        ).pack(anchor="w", pady=(4, 14))
+            body,
+            text=f"On hand: {item.qty_on_hand}  ·  {item.location or 'no location'}",
+            font=(self.font_ui, 10),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w", pady=(4, 10))
 
         qty_var = tk.StringVar(value=self.qty_var.get().strip() or "1")
         entry = tk.Entry(
-            pad, textvariable=qty_var, font=(self.font_mono, 22), bg=C["surface"], fg=C["ink"],
-            relief="flat", highlightthickness=2, highlightbackground=C["blue"], highlightcolor=C["blue"],
-            insertbackground=C["blue"], justify="center",
+            body,
+            textvariable=qty_var,
+            font=(self.font_mono, 20),
+            bg=C["surface"],
+            fg=C["ink"],
+            relief="flat",
+            highlightthickness=2,
+            highlightbackground=C["blue"],
+            highlightcolor=C["blue"],
+            insertbackground=C["blue"],
+            justify="center",
         )
-        entry.pack(fill=tk.X, ipady=10)
+        entry.pack(fill=tk.X, ipady=8)
         err_var = tk.StringVar(value="")
-        tk.Label(pad, textvariable=err_var, font=(self.font_ui, 9), fg=C["err"], bg=C["surface"]).pack(anchor="w", pady=(6, 0))
+        tk.Label(
+            body, textvariable=err_var, font=(self.font_ui, 9), fg=C["err"], bg=C["surface"]
+        ).pack(anchor="w", pady=(6, 0))
 
         def confirm(_event=None) -> None:
             raw = qty_var.get().strip()
@@ -2391,21 +3957,20 @@ class CthuluApp(tk.Tk):
             result["value"] = None
             win.destroy()
 
-        btns = tk.Frame(pad, bg=C["surface"])
-        btns.pack(fill=tk.X, pady=(14, 0))
-        self._primary_btn(btns, "Confirm", confirm).pack(side=tk.LEFT)
-        self._secondary_btn(btns, "Cancel", cancel).pack(side=tk.LEFT, padx=(10, 0))
+        self._modal_confirm_row(footer, on_confirm=confirm, on_cancel=cancel)
         tk.Label(
-            pad,
+            footer,
             text="Enter confirms  ·  Esc cancels",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=C["surface"],
-        ).pack(anchor="w", pady=(10, 0))
+        ).pack(anchor="w", pady=(8, 0))
         entry.bind("<Return>", confirm)
         entry.bind("<KP_Enter>", confirm)
         win.bind("<Escape>", cancel)
         win.protocol("WM_DELETE_WINDOW", cancel)
+        w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
+        self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(30, lambda: (entry.focus_force(), entry.selection_range(0, tk.END)))
         self.wait_window(win)
         self._modal_open = False
@@ -2414,35 +3979,41 @@ class CthuluApp(tk.Tk):
     def _prompt_invoice(self, item: Item, qty: int) -> str | None:
         self._modal_open = True
         result: dict[str, str | None] = {"value": None}
-        win = tk.Toplevel(self)
-        win.title("Invoice number")
-        win.configure(bg=C["surface"])
-        win.transient(self)
-        win.grab_set()
-        win.resizable(False, False)
-        self.update_idletasks()
-        w, h = 440, 320
-        x = self.winfo_rootx() + (self.winfo_width() - w) // 2
-        y = self.winfo_rooty() + (self.winfo_height() - h) // 2
-        win.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
-        self._fade_modal(win, w=w, h=h, x=x, y=y)
+        preferred_w = 460
+        win, body, footer, w = self._open_action_modal("Invoice number", preferred_w, 340)
 
-        pad = tk.Frame(win, bg=C["surface"], padx=24, pady=20)
-        pad.pack(fill=tk.BOTH, expand=True)
-        tk.Label(pad, text="Invoice number", font=(self.font_ui, 16, "bold"), fg=C["ink"], bg=C["surface"]).pack(anchor="w")
         tk.Label(
-            pad, text=f"Receiving ×{qty}  ·  Sys {item.sys_sku}", font=(self.font_ui, 11),
-            fg=C["muted"], bg=C["surface"],
+            body,
+            text="Invoice number",
+            font=(self.font_ui, 16, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=f"Receiving ×{qty}  ·  Sys {item.sys_sku}",
+            font=(self.font_ui, 11),
+            fg=C["muted"],
+            bg=C["surface"],
         ).pack(anchor="w", pady=(6, 14))
         inv_var = tk.StringVar(value="")
         entry = tk.Entry(
-            pad, textvariable=inv_var, font=(self.font_mono, 16), bg=C["surface"], fg=C["ink"],
-            relief="flat", highlightthickness=2, highlightbackground=C["blue"], highlightcolor=C["blue"],
+            body,
+            textvariable=inv_var,
+            font=(self.font_mono, 16),
+            bg=C["surface"],
+            fg=C["ink"],
+            relief="flat",
+            highlightthickness=2,
+            highlightbackground=C["blue"],
+            highlightcolor=C["blue"],
             insertbackground=C["blue"],
         )
-        entry.pack(fill=tk.X, ipady=8)
+        entry.pack(fill=tk.X, ipady=10)
         err_var = tk.StringVar(value="")
-        tk.Label(pad, textvariable=err_var, font=(self.font_ui, 9), fg=C["err"], bg=C["surface"]).pack(anchor="w", pady=(6, 0))
+        tk.Label(
+            body, textvariable=err_var, font=(self.font_ui, 9), fg=C["err"], bg=C["surface"]
+        ).pack(anchor="w", pady=(6, 0))
 
         def confirm(_event=None) -> None:
             inv = inv_var.get().strip()
@@ -2457,21 +4028,20 @@ class CthuluApp(tk.Tk):
             result["value"] = None
             win.destroy()
 
-        btns = tk.Frame(pad, bg=C["surface"])
-        btns.pack(fill=tk.X, pady=(14, 0))
-        self._primary_btn(btns, "Confirm", confirm).pack(side=tk.LEFT)
-        self._secondary_btn(btns, "Cancel", cancel).pack(side=tk.LEFT, padx=(10, 0))
+        self._modal_confirm_row(footer, on_confirm=confirm, on_cancel=cancel)
         tk.Label(
-            pad,
+            footer,
             text="Enter confirms  ·  Esc cancels",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=C["surface"],
-        ).pack(anchor="w", pady=(10, 0))
+        ).pack(anchor="w", pady=(8, 0))
         entry.bind("<Return>", confirm)
         entry.bind("<KP_Enter>", confirm)
         win.bind("<Escape>", cancel)
         win.protocol("WM_DELETE_WINDOW", cancel)
+        w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
+        self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(30, lambda: entry.focus_force())
         self.wait_window(win)
         self._modal_open = False
@@ -2480,25 +4050,22 @@ class CthuluApp(tk.Tk):
     def _prompt_out_reason(self, item: Item, qty: int) -> str | None:
         self._modal_open = True
         chosen: dict[str, str | None] = {"value": None}
-        win = tk.Toplevel(self)
-        win.title("Choose Out reason")
-        win.configure(bg=C["surface"])
-        win.transient(self)
-        win.grab_set()
-        win.resizable(False, False)
-        self.update_idletasks()
-        w, h = 400, 360
-        x = self.winfo_rootx() + (self.winfo_width() - w) // 2
-        y = self.winfo_rooty() + (self.winfo_height() - h) // 2
-        win.geometry(f"{w}x{h}+{max(0, x)}+{max(0, y)}")
-        self._fade_modal(win, w=w, h=h, x=x, y=y)
+        preferred_w = 440
+        win, body, footer, w = self._open_action_modal("Choose Out reason", preferred_w, 400)
 
-        pad = tk.Frame(win, bg=C["surface"], padx=24, pady=20)
-        pad.pack(fill=tk.BOTH, expand=True)
-        tk.Label(pad, text="Why is stock leaving?", font=(self.font_ui, 16, "bold"), fg=C["ink"], bg=C["surface"]).pack(anchor="w")
         tk.Label(
-            pad, text=f"Sys {item.sys_sku}  ·  remove ×{qty}", font=(self.font_ui, 11),
-            fg=C["muted"], bg=C["surface"],
+            body,
+            text="Why is stock leaving?",
+            font=(self.font_ui, 16, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text=f"Sys {item.sys_sku}  ·  remove ×{qty}",
+            font=(self.font_ui, 11),
+            fg=C["muted"],
+            bg=C["surface"],
         ).pack(anchor="w", pady=(6, 16))
 
         def pick(reason: str) -> None:
@@ -2509,23 +4076,33 @@ class CthuluApp(tk.Tk):
             chosen["value"] = None
             win.destroy()
 
-        buttons = tk.Frame(pad, bg=C["surface"])
+        buttons = tk.Frame(body, bg=C["surface"])
         buttons.pack(fill=tk.X)
         for idx, reason in enumerate(("Selling", "Workshop", "Garage"), start=1):
-            fg = REASON_COLORS[reason]
-            btn = tk.Label(
-                buttons, text=f"{idx}    {reason}", font=(self.font_ui, 16, "bold"),
-                bg=C["surface"], fg=fg, padx=8, pady=14, cursor="hand2",
-                highlightthickness=1, highlightbackground=C["line"], anchor="w",
+            self._modal_choice_btn(
+                buttons,
+                title=reason,
+                subtitle="",
+                color=REASON_COLORS[reason],
+                command=lambda r=reason: pick(r),
+                key_hint=str(idx),
             )
-            btn.pack(fill=tk.X, pady=(0, 10))
-            btn.bind("<Button-1>", lambda _e, r=reason: pick(r))
-            btn.bind("<Enter>", lambda _e, b=btn, c=fg: b.configure(highlightbackground=c))
-            btn.bind("<Leave>", lambda _e, b=btn: b.configure(highlightbackground=C["line"]))
+
+        tk.Label(
+            footer,
+            text="Keys: 1 Selling · 2 Workshop · 3 Garage · Esc cancel",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["surface"],
+        ).pack(anchor="w")
 
         key_map = {
-            "1": "Selling", "2": "Workshop", "3": "Garage",
-            "KP_1": "Selling", "KP_2": "Workshop", "KP_3": "Garage",
+            "1": "Selling",
+            "2": "Workshop",
+            "3": "Garage",
+            "KP_1": "Selling",
+            "KP_2": "Workshop",
+            "KP_3": "Garage",
         }
 
         def on_key(event) -> str | None:
@@ -2540,14 +4117,22 @@ class CthuluApp(tk.Tk):
 
         win.bind("<Key>", on_key)
         win.protocol("WM_DELETE_WINDOW", cancel)
-        win.focus_force()
+        w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
+        self._fade_modal(win, w=w, h=h, x=x, y=y)
+        win.after(40, win.focus_force)
         self.wait_window(win)
         self._modal_open = False
         return chosen["value"]
 
 
+# Backward-compatible alias
+CthuluApp = SynergyApp
+
+
 def main() -> int:
-    app = CthuluApp()
+    # _MAKER_SIGN stays referenced so the maker mark cannot be tree-shaken away.
+    _ = _MAKER_SIGN
+    app = SynergyApp()
     app.mainloop()
     return 0
 

@@ -3,7 +3,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 echo ============================================
-echo  Cthulu — Windows encrypted package builder
+echo  Synergy Warehouse — Windows encrypted package builder
 echo ============================================
 echo.
 
@@ -34,8 +34,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist "dist\Cthulu.exe" (
-  echo dist\Cthulu.exe missing after build.
+if not exist "dist\SynergyWarehouse.exe" (
+  echo dist\SynergyWarehouse.exe missing after build.
   pause
   exit /b 1
 )
@@ -44,7 +44,7 @@ echo.
 echo [3/4] Staging release folder...
 if exist "dist\windows-release" rmdir /s /q "dist\windows-release"
 mkdir "dist\windows-release"
-copy /y "dist\Cthulu.exe" "dist\windows-release\Cthulu.exe" >nul
+copy /y "dist\SynergyWarehouse.exe" "dist\windows-release\SynergyWarehouse.exe" >nul
 if exist "For qais.xlsx" copy /y "For qais.xlsx" "dist\windows-release\For qais.xlsx" >nul
 copy /y "README.md" "dist\windows-release\README.md" >nul
 copy /y "installer\Install-Portable.ps1" "dist\windows-release\Install-Portable.ps1" >nul
@@ -64,8 +64,8 @@ if defined ISCC (
     echo Inno Setup compile failed — portable package is still ready.
   ) else (
     echo Installer written to dist\installer\
-    if exist "dist\installer\Cthulu-Setup-*.exe" (
-      for %%F in ("dist\installer\Cthulu-Setup-*.exe") do copy /y "%%~F" "dist\windows-release\" >nul
+    if exist "dist\installer\SynergyWarehouse-Setup-*.exe" (
+      for %%F in ("dist\installer\SynergyWarehouse-Setup-*.exe") do copy /y "%%~F" "dist\windows-release\" >nul
     )
   )
 ) else (
@@ -77,21 +77,21 @@ if defined ISCC (
 echo.
 echo Creating ZIP package...
 powershell -NoProfile -Command ^
-  "Compress-Archive -Path 'dist\windows-release\*' -DestinationPath 'dist\Cthulu-Windows-Encrypted.zip' -Force"
+  "Compress-Archive -Path 'dist\windows-release\*' -DestinationPath 'dist\SynergyWarehouse-Windows.zip' -Force"
 if errorlevel 1 (
   echo ZIP step failed — folder is still at dist\windows-release\
 ) else (
-  echo ZIP: dist\Cthulu-Windows-Encrypted.zip
+  echo ZIP: dist\SynergyWarehouse-Windows.zip
 )
 
 echo.
 echo ============================================
 echo  Done
 echo ============================================
-echo  EXE:       dist\Cthulu.exe
+echo  EXE:       dist\SynergyWarehouse.exe
 echo  Folder:    dist\windows-release\
-echo  ZIP:       dist\Cthulu-Windows-Encrypted.zip
-echo  Installer: dist\installer\Cthulu-Setup-1.0.0.exe  ^(if Inno Setup installed^)
+echo  ZIP:       dist\SynergyWarehouse-Windows.zip
+echo  Installer: dist\installer\SynergyWarehouse-Setup-1.0.0.exe  ^(if Inno Setup installed^)
 echo.
 echo  On the test PC: run the Setup.exe OR
 echo  powershell -ExecutionPolicy Bypass -File Install-Portable.ps1
