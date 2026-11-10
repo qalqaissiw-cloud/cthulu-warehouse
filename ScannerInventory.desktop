@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Cthulu
+Comment=Barcode inventory by Mage
+Exec=/home/cipher/Downloads/scanner-inventory/Start Scanner Inventory.sh
+Path=/home/cipher/Downloads/scanner-inventory
+Terminal=false
+Categories=Office;
+StartupNotify=true

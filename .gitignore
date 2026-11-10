@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+inventory.xlsx
+_test_*.xlsx
+pyarmor.bug.log
+pyarmor_runtime_*/
+*.log
