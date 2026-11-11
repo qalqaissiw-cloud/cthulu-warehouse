@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
+import subprocess
 import sys
 import tkinter as tk
 import tkinter.font as tkfont
@@ -18,6 +20,7 @@ from db_store import (
     DEFAULT_SEED,
     NEAR_MIN_WITHIN,
     InventoryError,
+    InvoiceRecord,
     Item,
     MovementRecord,
     MovementResult,
@@ -271,6 +274,7 @@ NAV_ITEMS = (
     ("Inventory", "☰"),
     ("Reports", "▥"),
     ("Audit", "◷"),
+    ("Invoices", "▤"),
     ("Settings", "⚙"),
 )
 
@@ -426,6 +430,8 @@ class SynergyApp(tk.Tk):
         self.status_var = tk.StringVar(value="Starting…")
         self.table_filter = tk.StringVar(value="")
         self.audit_filter = tk.StringVar(value="")
+        self.invoice_filter = tk.StringVar(value="")
+        self.invoice_detail_var = tk.StringVar(value="Select an invoice to see details.")
         self.sidebar_search = tk.StringVar(value="")
         self.report_date = tk.StringVar(value=date.today().isoformat())
         self.report_summary_var = tk.StringVar(value="")
@@ -435,6 +441,8 @@ class SynergyApp(tk.Tk):
         self.dash_period_label = tk.StringVar(value="Today")
         self.dash_date = tk.StringVar(value=date.today().isoformat())
         self._report_movements: list[MovementRecord] = []
+        self._invoices_cache: list[InvoiceRecord] = []
+        self._selected_invoice_no: str | None = None
 
         self._location_filter: str | None = None
         self._items_cache: list[Item] = []
@@ -1174,6 +1182,7 @@ class SynergyApp(tk.Tk):
         self._pages["Inventory"] = self._build_inventory(self.content_host)
         self._pages["Reports"] = self._build_reports(self.content_host)
         self._pages["Audit"] = self._build_audit(self.content_host)
+        self._pages["Invoices"] = self._build_invoices(self.content_host)
         self._pages["Settings"] = self._build_settings(self.content_host)
         self._build_loading_overlay()
 
@@ -2636,6 +2645,7 @@ class SynergyApp(tk.Tk):
             "after",
             "location",
             "invoice",
+            "supplier",
         )
         wrap = tk.Frame(table_i, bg=C["surface"])
         self.report_tree = ttk.Treeview(
@@ -2652,6 +2662,7 @@ class SynergyApp(tk.Tk):
             "after": 60,
             "location": 80,
             "invoice": 90,
+            "supplier": 110,
         }
         titles = {
             "timestamp": "When",
@@ -2664,6 +2675,7 @@ class SynergyApp(tk.Tk):
             "after": "After",
             "location": "Location",
             "invoice": "Invoice",
+            "supplier": "Supplier",
         }
         for key in cols:
             self.report_tree.heading(key, text=titles[key], anchor="w")
@@ -2706,13 +2718,24 @@ class SynergyApp(tk.Tk):
         self.audit_filter_entry.pack(fill=tk.X, pady=(4, 0), ipady=6)
         tk.Label(
             search_col,
-            text="SKU, reason, invoice, or location",
+            text="SKU, reason, invoice, supplier, or location",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=C["bg"],
         ).pack(anchor="w", pady=(4, 0))
 
-        cols = ("timestamp", "sku", "direction", "reason", "qty", "before", "after", "location", "invoice")
+        cols = (
+            "timestamp",
+            "sku",
+            "direction",
+            "reason",
+            "qty",
+            "before",
+            "after",
+            "location",
+            "invoice",
+            "supplier",
+        )
         audit_wrap = tk.Frame(inner, bg=C["surface"])
         self.audit_tree = ttk.Treeview(
             audit_wrap, columns=cols, show="headings", style="Inventory.Treeview", selectmode="browse"
@@ -2727,6 +2750,7 @@ class SynergyApp(tk.Tk):
             "after": 60,
             "location": 80,
             "invoice": 90,
+            "supplier": 110,
         }
         titles = {
             "timestamp": "When",
@@ -2738,6 +2762,7 @@ class SynergyApp(tk.Tk):
             "after": "After",
             "location": "Location",
             "invoice": "Invoice",
+            "supplier": "Supplier",
         }
         for key in cols:
             self.audit_tree.heading(key, text=titles[key], anchor="w")
@@ -2749,6 +2774,107 @@ class SynergyApp(tk.Tk):
         self.audit_tree.tag_configure("even", background=C["row_alt"])
         self.audit_tree.tag_configure("in", foreground=C["ok"])
         self.audit_tree.tag_configure("out", foreground=C["err"])
+        return page
+
+    def _build_invoices(self, parent: tk.Misc) -> tk.Frame:
+        page = tk.Frame(parent, bg=C["bg"])
+        page.columnconfigure(0, weight=3)
+        page.columnconfigure(1, weight=2)
+        page.rowconfigure(0, weight=1)
+
+        left, left_i = self._card(page)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        self.invoice_count_var = tk.StringVar(value="")
+        head = self._section_head(left_i, "Invoices", status_var=self.invoice_count_var)
+        self._text_action(head, "Template…", self._export_invoice_template)
+        self._text_action(head, "Import…", self._import_invoices)
+        self._text_action(head, "Refresh", self._reload_invoices)
+
+        strip = self._filter_strip(left_i)
+        search_col = tk.Frame(strip, bg=C["bg"])
+        search_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            search_col, text="Search", font=(self.font_ui, 8), fg=C["muted"], bg=C["bg"]
+        ).pack(anchor="w")
+        self.invoice_filter_entry = tk.Entry(
+            search_col,
+            textvariable=self.invoice_filter,
+            font=(self.font_ui, 11),
+            bg=C["surface"],
+            fg=C["ink"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=C["line"],
+            highlightcolor=C["blue"],
+            insertbackground=C["blue"],
+        )
+        self.invoice_filter_entry.pack(fill=tk.X, pady=(4, 0), ipady=6)
+        tk.Label(
+            search_col,
+            text="Invoice no, supplier, date, or notes",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(anchor="w", pady=(4, 0))
+
+        cols = ("invoice", "supplier", "date", "notes", "attach", "receives")
+        inv_wrap = tk.Frame(left_i, bg=C["surface"])
+        self.invoice_tree = ttk.Treeview(
+            inv_wrap,
+            columns=cols,
+            show="headings",
+            style="Inventory.Treeview",
+            selectmode="browse",
+        )
+        widths = {
+            "invoice": 110,
+            "supplier": 140,
+            "date": 100,
+            "notes": 180,
+            "attach": 120,
+            "receives": 70,
+        }
+        titles = {
+            "invoice": "Invoice No",
+            "supplier": "Supplier",
+            "date": "Date",
+            "notes": "Notes",
+            "attach": "Attachment",
+            "receives": "Receives",
+        }
+        for key in cols:
+            self.invoice_tree.heading(key, text=titles[key], anchor="w")
+            self.invoice_tree.column(
+                key, width=widths[key], minwidth=40, anchor="w", stretch=True
+            )
+        self._wire_tree_scroll(inv_wrap, self.invoice_tree, horizontal=True).pack(
+            fill=tk.BOTH, expand=True, pady=(12, 0)
+        )
+        self.invoice_tree.tag_configure("odd", background=C["surface"])
+        self.invoice_tree.tag_configure("even", background=C["row_alt"])
+        self.invoice_tree.bind("<<TreeviewSelect>>", lambda _e: self._on_invoice_select())
+
+        right, right_i = self._card(page)
+        right.grid(row=0, column=1, sticky="nsew")
+        self._section_head(right_i, "Invoice details")
+        tk.Label(
+            right_i,
+            textvariable=self.invoice_detail_var,
+            font=(self.font_ui, 11),
+            fg=C["ink"],
+            bg=C["surface"],
+            justify="left",
+            anchor="nw",
+            wraplength=320,
+        ).pack(fill=tk.BOTH, expand=True, pady=(10, 12))
+        actions = tk.Frame(right_i, bg=C["surface"])
+        actions.pack(fill=tk.X, pady=(0, 4))
+        self._secondary_btn(actions, "Open attachment", self._open_selected_invoice_attachment).pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
+        self._secondary_btn(
+            actions, "Attach / replace…", self._attach_selected_invoice_file
+        ).pack(side=tk.LEFT)
         return page
 
     def _build_settings(self, parent: tk.Misc) -> tk.Frame:
@@ -2879,6 +3005,7 @@ class SynergyApp(tk.Tk):
         self.scan_entry.bind("<KP_Enter>", self._on_scan)
         self.table_filter.trace_add("write", lambda *_: self._apply_table_filter())
         self.audit_filter.trace_add("write", lambda *_: self._apply_audit_filter())
+        self.invoice_filter.trace_add("write", lambda *_: self._apply_invoice_filter())
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.bind("<Escape>", self._on_escape)
         self.bind("<Control-1>", lambda _e: self._set_mode("Dashboard"))
@@ -2887,7 +3014,8 @@ class SynergyApp(tk.Tk):
         self.bind("<Control-4>", lambda _e: self._set_mode("Inventory"))
         self.bind("<Control-5>", lambda _e: self._set_mode("Reports"))
         self.bind("<Control-6>", lambda _e: self._set_mode("Audit"))
-        self.bind("<Control-7>", lambda _e: self._set_mode("Settings"))
+        self.bind("<Control-7>", lambda _e: self._set_mode("Invoices"))
+        self.bind("<Control-8>", lambda _e: self._set_mode("Settings"))
         self.bind("<FocusIn>", lambda _e: self.after(40, self._refocus_if_needed))
 
     def _set_mode(self, value: str) -> None:
@@ -2905,6 +3033,7 @@ class SynergyApp(tk.Tk):
             "Inventory": "Browse SKUs, locations, and item history",
             "Reports": "Daily movement totals and Excel export",
             "Audit": "Full movement log across the vault",
+            "Invoices": "Supplier invoices, attachments, and Excel import",
             "Settings": "Vault path, seed sync, and product info",
         }
         self.page_subtitle.set(subtitles.get(value, "Auto Warehouse Inv System"))
@@ -2939,6 +3068,8 @@ class SynergyApp(tk.Tk):
                 elif value == "Audit":
                     self.audit_filter.set("")
                     self._reload_audit()
+                elif value == "Invoices":
+                    self._reload_invoices()
                 elif value == "Out":
                     self._refresh_reason_chrome()
                     self._show_result_message(
@@ -2946,7 +3077,8 @@ class SynergyApp(tk.Tk):
                     )
                 elif value == "In":
                     self._show_result_message(
-                        "Ready to receive stock", hint="Scan Sys SKU → qty → invoice"
+                        "Ready to receive stock",
+                        hint="Scan Sys SKU → qty → invoice details",
                     )
             finally:
                 # Keep spinner visible briefly so the transition feels intentional
@@ -2958,7 +3090,7 @@ class SynergyApp(tk.Tk):
 
     def _sync_scan_bar(self, mode: str | None = None) -> None:
         mode = mode or self.mode.get()
-        if mode in ("Inventory", "Reports"):
+        if mode in ("Inventory", "Reports", "Invoices"):
             self.scan_bar.pack_forget()
             return
         if not self.scan_bar.winfo_ismapped():
@@ -3282,10 +3414,13 @@ class SynergyApp(tk.Tk):
         if not self.store:
             return
         for mov in self.store.list_movements(sys_sku=sys_sku, limit=200):
+            inv = mov.invoice_no or "—"
+            if mov.supplier:
+                inv = f"{inv} · {mov.supplier}"
             self.hist_tree.insert(
                 "",
                 tk.END,
-                values=(mov.timestamp, mov.direction, mov.reason, mov.qty, mov.invoice_no or "—"),
+                values=(mov.timestamp, mov.direction, mov.reason, mov.qty, inv),
             )
 
     # --- Data views ---
@@ -3591,6 +3726,7 @@ class SynergyApp(tk.Tk):
                     mov.qty_after,
                     mov.location,
                     mov.invoice_no or "—",
+                    mov.supplier or "—",
                 ),
                 tags=(parity, direction_tag),
             )
@@ -3705,6 +3841,7 @@ class SynergyApp(tk.Tk):
                 or query in m.reason.lower()
                 or query in m.location.lower()
                 or query in (m.invoice_no or "").lower()
+                or query in (m.supplier or "").lower()
             ]
         for idx, mov in enumerate(rows):
             parity = "even" if idx % 2 else "odd"
@@ -3714,8 +3851,16 @@ class SynergyApp(tk.Tk):
                 tk.END,
                 iid=f"m{mov.row}",
                 values=(
-                    mov.timestamp, mov.sku, mov.direction, mov.reason, mov.qty,
-                    mov.qty_before, mov.qty_after, mov.location, mov.invoice_no or "—",
+                    mov.timestamp,
+                    mov.sku,
+                    mov.direction,
+                    mov.reason,
+                    mov.qty,
+                    mov.qty_before,
+                    mov.qty_after,
+                    mov.location,
+                    mov.invoice_no or "—",
+                    mov.supplier or "—",
                 ),
                 tags=(parity, direction_tag),
             )
@@ -3727,6 +3872,217 @@ class SynergyApp(tk.Tk):
             self.audit_count_var.set(f"{total} event(s)")
         else:
             self.audit_count_var.set(f"Showing {shown} of {total}")
+
+    # --- Invoices ---
+    def _reload_invoices(self) -> None:
+        if not self.store:
+            self._invoices_cache = []
+        else:
+            try:
+                self._invoices_cache = self.store.list_invoices()
+            except InventoryError as exc:
+                self._invoices_cache = []
+                self.status_var.set(f"Invoices load failed · {exc}")
+        self._apply_invoice_filter()
+
+    def _apply_invoice_filter(self) -> None:
+        if not hasattr(self, "invoice_tree"):
+            return
+        query = self.invoice_filter.get().strip().lower()
+        self.invoice_tree.delete(*self.invoice_tree.get_children())
+        rows = self._invoices_cache
+        if query:
+            rows = [
+                inv
+                for inv in rows
+                if query in inv.invoice_no.lower()
+                or query in inv.supplier.lower()
+                or query in inv.invoice_date.lower()
+                or query in inv.notes.lower()
+                or query in inv.attachment_name.lower()
+            ]
+        for idx, inv in enumerate(rows):
+            parity = "even" if idx % 2 else "odd"
+            notes = inv.notes.replace("\n", " ")
+            if len(notes) > 60:
+                notes = notes[:57] + "…"
+            self.invoice_tree.insert(
+                "",
+                tk.END,
+                iid=inv.invoice_no,
+                values=(
+                    inv.invoice_no,
+                    inv.supplier or "—",
+                    inv.invoice_date or "—",
+                    notes or "—",
+                    inv.attachment_name or "—",
+                    inv.receive_count,
+                ),
+                tags=(parity,),
+            )
+        total = len(self._invoices_cache)
+        shown = len(rows)
+        if total == 0:
+            self.invoice_count_var.set("No invoices yet")
+        elif shown == total:
+            self.invoice_count_var.set(f"{total} invoice(s)")
+        else:
+            self.invoice_count_var.set(f"Showing {shown} of {total}")
+        if self._selected_invoice_no and self.invoice_tree.exists(self._selected_invoice_no):
+            self.invoice_tree.selection_set(self._selected_invoice_no)
+            self._show_invoice_detail(self._selected_invoice_no)
+        elif shown:
+            first = self.invoice_tree.get_children()[0]
+            self.invoice_tree.selection_set(first)
+            self._on_invoice_select()
+        else:
+            self._selected_invoice_no = None
+            self.invoice_detail_var.set("Select an invoice to see details.")
+
+    def _on_invoice_select(self) -> None:
+        sel = self.invoice_tree.selection()
+        if not sel:
+            return
+        self._show_invoice_detail(sel[0])
+
+    def _show_invoice_detail(self, invoice_no: str) -> None:
+        self._selected_invoice_no = invoice_no
+        inv = None
+        if self.store:
+            inv = self.store.get_invoice(invoice_no)
+        if inv is None:
+            self.invoice_detail_var.set("Invoice not found.")
+            return
+        attach = inv.attachment_name or "None"
+        path = self.store.invoice_attachment_path(invoice_no) if self.store else None
+        path_line = str(path) if path else "(no file on disk)"
+        self.invoice_detail_var.set(
+            f"Invoice: {inv.invoice_no}\n"
+            f"Supplier: {inv.supplier or '—'}\n"
+            f"Date: {inv.invoice_date or '—'}\n"
+            f"Receives linked: {inv.receive_count}\n"
+            f"Attachment: {attach}\n"
+            f"{path_line}\n\n"
+            f"Notes:\n{inv.notes or '—'}"
+        )
+
+    def _selected_invoice(self) -> InvoiceRecord | None:
+        if not self.store:
+            return None
+        sel = self.invoice_tree.selection()
+        if not sel:
+            messagebox.showinfo(APP_TITLE, "Select an invoice first.", parent=self)
+            return None
+        inv = self.store.get_invoice(sel[0])
+        if inv is None:
+            messagebox.showerror(APP_TITLE, "Invoice not found.", parent=self)
+        return inv
+
+    def _open_path(self, path: Path) -> None:
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Could not open file:\n{exc}", parent=self)
+
+    def _open_selected_invoice_attachment(self) -> None:
+        inv = self._selected_invoice()
+        if not inv or not self.store:
+            return
+        path = self.store.invoice_attachment_path(inv.invoice_no)
+        if path is None:
+            messagebox.showinfo(
+                APP_TITLE,
+                "This invoice has no attachment on disk.\nUse Attach / replace… to add one.",
+                parent=self,
+            )
+            return
+        self._open_path(path)
+
+    def _attach_selected_invoice_file(self) -> None:
+        inv = self._selected_invoice()
+        if not inv or not self.store:
+            return
+        path = filedialog.askopenfilename(
+            parent=self,
+            title=f"{APP_TITLE} — attach / replace invoice file",
+            filetypes=[
+                ("Documents & images", "*.pdf *.png *.jpg *.jpeg *.webp *.tif *.tiff"),
+                ("PDF", "*.pdf"),
+                ("Images", "*.png *.jpg *.jpeg *.webp"),
+                ("All files", "*.*"),
+            ],
+            initialdir=str(Path.home() / "Downloads"),
+        )
+        if not path:
+            return
+        try:
+            updated = self.store.attach_invoice_file(inv.invoice_no, path)
+            self.status_var.set(f"Attached {updated.attachment_name} · {updated.invoice_no}")
+            self._reload_invoices()
+            if self.invoice_tree.exists(updated.invoice_no):
+                self.invoice_tree.selection_set(updated.invoice_no)
+                self._show_invoice_detail(updated.invoice_no)
+        except InventoryError as exc:
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
+
+    def _import_invoices(self) -> None:
+        if not self.store:
+            return
+        path = filedialog.askopenfilename(
+            parent=self,
+            title=f"{APP_TITLE} — import invoices",
+            filetypes=[
+                ("Excel / CSV", "*.xlsx *.csv"),
+                ("Excel workbooks", "*.xlsx"),
+                ("CSV", "*.csv"),
+                ("All files", "*.*"),
+            ],
+            initialdir=str(Path.home() / "Downloads"),
+        )
+        if not path:
+            return
+        try:
+            created, updated = self.store.import_invoices_workbook(Path(path))
+            self._reload_invoices()
+            self.status_var.set(
+                f"Invoices import · created {created} · updated {updated}"
+            )
+            messagebox.showinfo(
+                APP_TITLE,
+                f"Imported invoice headers from:\n{path}\n\n"
+                f"Created: {created}\nUpdated: {updated}\n\n"
+                "Stock quantities were not changed.",
+                parent=self,
+            )
+        except InventoryError as exc:
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Import failed:\n{exc}", parent=self)
+
+    def _export_invoice_template(self) -> None:
+        if not self.store:
+            return
+        path = filedialog.asksaveasfilename(
+            title=f"{APP_TITLE} — invoice import template",
+            defaultextension=".xlsx",
+            filetypes=[("Excel workbooks", "*.xlsx"), ("All files", "*.*")],
+            initialfile="Synergy-invoices-template.xlsx",
+            initialdir=str(Path.home() / "Downloads"),
+            parent=self,
+        )
+        if not path:
+            return
+        try:
+            out = self.store.export_invoices_template(Path(path))
+            self.status_var.set(f"Invoice template saved · {out.name}")
+            messagebox.showinfo(APP_TITLE, f"Template saved:\n{out}", parent=self)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Template export failed:\n{exc}", parent=self)
 
     # --- Settings actions ---
     def _pick_workbook(self, *, title: str, initial: Path | None = None) -> Path | None:
@@ -3952,7 +4308,10 @@ class SynergyApp(tk.Tk):
     def _run_in_flow(self, item: Item) -> None:
         assert self.store is not None
         self._show_result_item(
-            item, badge="Receiving", tone="ok", hint="Enter quantity, then invoice number."
+            item,
+            badge="Receiving",
+            tone="ok",
+            hint="Enter quantity, then invoice details.",
         )
         qty = self._prompt_qty(item, direction="IN")
         if qty is None:
@@ -3966,11 +4325,22 @@ class SynergyApp(tk.Tk):
             self.status_var.set("In cancelled")
             return
         result = self.store.adjust_qty(
-            item.sys_sku, "IN", "Receiving", qty, invoice_no=invoice
+            item.sys_sku,
+            "IN",
+            "Receiving",
+            qty,
+            invoice_no=invoice["invoice_no"],
+            supplier=invoice.get("supplier", ""),
+            invoice_date=invoice.get("invoice_date", ""),
+            invoice_notes=invoice.get("notes", ""),
+            note=invoice.get("notes", ""),
+            attachment_path=invoice.get("attachment_path") or None,
         )
         self._show_result_movement(result)
+        supplier = invoice.get("supplier") or ""
+        suffix = f" · {supplier}" if supplier else ""
         self.status_var.set(
-            f"IN {qty} × Sys {item.sys_sku} · INV {invoice}"
+            f"IN {qty} × Sys {item.sys_sku} · INV {invoice['invoice_no']}{suffix}"
             f"{self._stock_alert_status_suffix(result.item)}"
         )
 
@@ -4608,15 +4978,16 @@ class SynergyApp(tk.Tk):
         self._modal_open = False
         return result["value"]
 
-    def _prompt_invoice(self, item: Item, qty: int) -> str | None:
+    def _prompt_invoice(self, item: Item, qty: int) -> dict[str, str] | None:
+        """Collect invoice header details + optional attachment for Receiving."""
         self._modal_open = True
-        result: dict[str, str | None] = {"value": None}
-        preferred_w = 460
-        win, body, footer, w = self._open_action_modal("Invoice number", preferred_w, 340)
+        result: dict[str, dict[str, str] | None] = {"value": None}
+        preferred_w = 520
+        win, body, footer, w = self._open_action_modal("Invoice details", preferred_w, 560)
 
         tk.Label(
             body,
-            text="Invoice number",
+            text="Invoice details",
             font=(self.font_ui, 16, "bold"),
             fg=C["ink"],
             bg=C["surface"],
@@ -4627,25 +4998,127 @@ class SynergyApp(tk.Tk):
             font=(self.font_ui, 11),
             fg=C["muted"],
             bg=C["surface"],
-        ).pack(anchor="w", pady=(6, 14))
+        ).pack(anchor="w", pady=(6, 12))
+
         inv_var = tk.StringVar(value="")
-        entry = tk.Entry(
+        supplier_var = tk.StringVar(value="")
+        date_var = tk.StringVar(value=date.today().isoformat())
+        notes_var = tk.StringVar(value="")
+        attach_path: dict[str, str | None] = {"path": None}
+        attach_label = tk.StringVar(value="No file attached")
+        err_var = tk.StringVar(value="")
+
+        def field_label(text: str) -> None:
+            tk.Label(
+                body,
+                text=text,
+                font=(self.font_ui, 8),
+                fg=C["muted"],
+                bg=C["surface"],
+            ).pack(anchor="w", pady=(8, 0))
+
+        def text_entry(var: tk.StringVar, *, mono: bool = False) -> tk.Entry:
+            entry = tk.Entry(
+                body,
+                textvariable=var,
+                font=(self.font_mono if mono else self.font_ui, 13 if mono else 12),
+                bg=C["surface"],
+                fg=C["ink"],
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=C["line"],
+                highlightcolor=C["blue"],
+                insertbackground=C["blue"],
+            )
+            entry.pack(fill=tk.X, ipady=8, pady=(4, 0))
+            return entry
+
+        field_label("INVOICE NUMBER")
+        inv_entry = text_entry(inv_var, mono=True)
+        field_label("SUPPLIER")
+        text_entry(supplier_var)
+        field_label("INVOICE DATE (YYYY-MM-DD)")
+        text_entry(date_var, mono=True)
+        field_label("NOTES")
+        notes = tk.Text(
             body,
-            textvariable=inv_var,
-            font=(self.font_mono, 16),
+            height=3,
+            font=(self.font_ui, 11),
             bg=C["surface"],
             fg=C["ink"],
             relief="flat",
-            highlightthickness=2,
-            highlightbackground=C["blue"],
+            highlightthickness=1,
+            highlightbackground=C["line"],
             highlightcolor=C["blue"],
             insertbackground=C["blue"],
+            wrap="word",
         )
-        entry.pack(fill=tk.X, ipady=10)
-        err_var = tk.StringVar(value="")
+        notes.pack(fill=tk.X, pady=(4, 0))
+
+        attach_row = tk.Frame(body, bg=C["surface"])
+        attach_row.pack(fill=tk.X, pady=(12, 0))
+
+        def pick_attach() -> None:
+            path = filedialog.askopenfilename(
+                parent=win,
+                title=f"{APP_TITLE} — attach invoice file",
+                filetypes=[
+                    ("Documents & images", "*.pdf *.png *.jpg *.jpeg *.webp *.tif *.tiff"),
+                    ("PDF", "*.pdf"),
+                    ("Images", "*.png *.jpg *.jpeg *.webp"),
+                    ("All files", "*.*"),
+                ],
+                initialdir=str(Path.home() / "Downloads"),
+            )
+            if path:
+                attach_path["path"] = path
+                attach_label.set(Path(path).name)
+
+        def clear_attach() -> None:
+            attach_path["path"] = None
+            existing = None
+            if self.store and inv_var.get().strip():
+                existing = self.store.get_invoice(inv_var.get().strip())
+            if existing and existing.attachment_name and attach_label.get() == existing.attachment_name:
+                attach_label.set(f"Kept on file: {existing.attachment_name}")
+            else:
+                attach_label.set("No file attached")
+
+        self._secondary_btn(attach_row, "Attach file…", pick_attach).pack(side=tk.LEFT)
+        self._text_action(attach_row, "Clear", clear_attach)
+        tk.Label(
+            body,
+            textvariable=attach_label,
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["surface"],
+            anchor="w",
+        ).pack(fill=tk.X, pady=(6, 0))
+
         tk.Label(
             body, textvariable=err_var, font=(self.font_ui, 9), fg=C["err"], bg=C["surface"]
-        ).pack(anchor="w", pady=(6, 0))
+        ).pack(anchor="w", pady=(8, 0))
+
+        def prefill_existing(_event=None) -> None:
+            if not self.store:
+                return
+            key = inv_var.get().strip()
+            if not key:
+                return
+            existing = self.store.get_invoice(key)
+            if not existing:
+                return
+            if not supplier_var.get().strip():
+                supplier_var.set(existing.supplier)
+            if existing.invoice_date:
+                date_var.set(existing.invoice_date)
+            if not notes.get("1.0", "end").strip() and existing.notes:
+                notes.delete("1.0", tk.END)
+                notes.insert("1.0", existing.notes)
+            if existing.attachment_name and not attach_path["path"]:
+                attach_label.set(f"On file: {existing.attachment_name}")
+
+        inv_entry.bind("<FocusOut>", prefill_existing)
 
         def confirm(_event=None) -> None:
             inv = inv_var.get().strip()
@@ -4653,7 +5126,23 @@ class SynergyApp(tk.Tk):
                 err_var.set("Invoice number is required.")
                 play_error_sound(self)
                 return
-            result["value"] = inv
+            day = date_var.get().strip()[:10]
+            if day:
+                try:
+                    datetime.strptime(day, "%Y-%m-%d")
+                except ValueError:
+                    err_var.set("Invoice date must be YYYY-MM-DD.")
+                    play_error_sound(self)
+                    return
+            note_text = notes.get("1.0", "end").strip()
+            notes_var.set(note_text)
+            result["value"] = {
+                "invoice_no": inv,
+                "supplier": supplier_var.get().strip(),
+                "invoice_date": day or date.today().isoformat(),
+                "notes": note_text,
+                "attachment_path": attach_path["path"] or "",
+            }
             win.destroy()
 
         def cancel(_event=None) -> None:
@@ -4663,18 +5152,16 @@ class SynergyApp(tk.Tk):
         self._modal_confirm_row(footer, on_confirm=confirm, on_cancel=cancel)
         tk.Label(
             footer,
-            text="Enter confirms  ·  Esc cancels",
+            text="Invoice number required  ·  Esc cancels",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=C["surface"],
         ).pack(anchor="w", pady=(8, 0))
-        entry.bind("<Return>", confirm)
-        entry.bind("<KP_Enter>", confirm)
         win.bind("<Escape>", cancel)
         win.protocol("WM_DELETE_WINDOW", cancel)
         w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
         self._fade_modal(win, w=w, h=h, x=x, y=y)
-        win.after(30, lambda: entry.focus_force())
+        win.after(30, lambda: inv_entry.focus_force())
         self.wait_window(win)
         self._modal_open = False
         return result["value"]

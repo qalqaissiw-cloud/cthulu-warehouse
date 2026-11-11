@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -22,7 +24,7 @@ from openpyxl import load_workbook
 Direction = Literal["IN", "OUT"]
 Reason = Literal["Receiving", "Selling", "Workshop", "Garage"]
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 LOC_PREFIX = "LOC:"
 
 # Obfuscation companion secret — not public DRM, raises casual access bar
@@ -76,6 +78,19 @@ class MovementRecord:
     sys_sku: str = ""
     invoice_no: str = ""
     note: str = ""
+    supplier: str = ""
+
+
+@dataclass
+class InvoiceRecord:
+    invoice_no: str
+    supplier: str = ""
+    invoice_date: str = ""
+    notes: str = ""
+    attachment_name: str = ""
+    attachment_rel: str = ""
+    updated_at: str = ""
+    receive_count: int = 0
 
 
 @dataclass
@@ -191,6 +206,23 @@ def data_dir() -> Path:
     except OSError:
         pass
     return path
+
+
+def attachments_dir() -> Path:
+    path = data_dir() / "attachments"
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+    return path
+
+
+def _safe_invoice_folder(invoice_no: str) -> str:
+    """Filesystem-safe folder name derived from invoice number."""
+    cleaned = re.sub(r"[^\w.\-]+", "_", invoice_no.strip(), flags=re.UNICODE)
+    cleaned = cleaned.strip("._") or "invoice"
+    return cleaned[:80]
 
 
 def default_db_path() -> Path:
@@ -406,6 +438,17 @@ class WarehouseStore:
             CREATE INDEX IF NOT EXISTS idx_mov_sku ON movements(sku);
             CREATE INDEX IF NOT EXISTS idx_mov_sys ON movements(sys_sku);
             CREATE INDEX IF NOT EXISTS idx_mov_invoice ON movements(invoice_no);
+            CREATE TABLE IF NOT EXISTS invoices (
+                invoice_no TEXT PRIMARY KEY,
+                supplier TEXT NOT NULL DEFAULT '',
+                invoice_date TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                attachment_name TEXT NOT NULL DEFAULT '',
+                attachment_rel TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_inv_supplier ON invoices(supplier);
+            CREATE INDEX IF NOT EXISTS idx_inv_date ON invoices(invoice_date);
             """
         )
         self._set_meta("schema_version", SCHEMA_VERSION)
@@ -649,6 +692,7 @@ class WarehouseStore:
     def _rows_to_movements(self, rows) -> list[MovementRecord]:
         records: list[MovementRecord] = []
         for r in rows:
+            keys = r.keys()
             records.append(
                 MovementRecord(
                     timestamp=str(r["timestamp"]),
@@ -663,20 +707,28 @@ class WarehouseStore:
                     sys_sku=str(r["sys_sku"]),
                     invoice_no=str(r["invoice_no"] or ""),
                     note=str(r["note"] or ""),
+                    supplier=str(r["supplier"] or "") if "supplier" in keys else "",
                 )
             )
         return records
+
+    _MOV_SELECT = (
+        "SELECT m.*, COALESCE(i.supplier, '') AS supplier "
+        "FROM movements m "
+        "LEFT JOIN invoices i ON i.invoice_no = m.invoice_no "
+    )
 
     def list_movements(self, *, sys_sku: str | None = None, limit: int = 5000) -> list[MovementRecord]:
         assert self._conn is not None
         if sys_sku:
             rows = self._conn.execute(
-                "SELECT * FROM movements WHERE sys_sku=? ORDER BY id DESC LIMIT ?",
+                self._MOV_SELECT
+                + "WHERE m.sys_sku=? ORDER BY m.id DESC LIMIT ?",
                 (sys_sku, limit),
             ).fetchall()
         else:
             rows = self._conn.execute(
-                "SELECT * FROM movements ORDER BY id DESC LIMIT ?",
+                self._MOV_SELECT + "ORDER BY m.id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return self._rows_to_movements(rows)
@@ -689,7 +741,8 @@ class WarehouseStore:
             raise InventoryError("Date must be YYYY-MM-DD.")
         day = day[:10]
         rows = self._conn.execute(
-            "SELECT * FROM movements WHERE substr(timestamp, 1, 10) = ? ORDER BY id DESC",
+            self._MOV_SELECT
+            + "WHERE substr(m.timestamp, 1, 10) = ? ORDER BY m.id DESC",
             (day,),
         ).fetchall()
         return self._rows_to_movements(rows)
@@ -761,6 +814,7 @@ class WarehouseStore:
                 "After",
                 "Location",
                 "Invoice",
+                "Supplier",
             ]
         )
         for cell in wm[1]:
@@ -778,6 +832,7 @@ class WarehouseStore:
                     m.qty_after,
                     m.location,
                     m.invoice_no,
+                    m.supplier,
                 ]
             )
 
@@ -1170,6 +1225,297 @@ class WarehouseStore:
         finally:
             wb.close()
 
+    def _row_to_invoice(self, row, *, receive_count: int = 0) -> InvoiceRecord:
+        return InvoiceRecord(
+            invoice_no=str(row["invoice_no"]),
+            supplier=str(row["supplier"] or ""),
+            invoice_date=str(row["invoice_date"] or ""),
+            notes=str(row["notes"] or ""),
+            attachment_name=str(row["attachment_name"] or ""),
+            attachment_rel=str(row["attachment_rel"] or ""),
+            updated_at=str(row["updated_at"] or ""),
+            receive_count=receive_count,
+        )
+
+    def get_invoice(self, invoice_no: str) -> InvoiceRecord | None:
+        assert self._conn is not None
+        key = invoice_no.strip()
+        if not key:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM invoices WHERE invoice_no=?", (key,)
+        ).fetchone()
+        if not row:
+            return None
+        count_row = self._conn.execute(
+            "SELECT COUNT(*) AS c FROM movements "
+            "WHERE invoice_no=? AND upper(direction)='IN'",
+            (key,),
+        ).fetchone()
+        return self._row_to_invoice(row, receive_count=int(count_row["c"] if count_row else 0))
+
+    def list_invoices(self, query: str = "") -> list[InvoiceRecord]:
+        assert self._conn is not None
+        q = query.strip().lower()
+        rows = self._conn.execute(
+            "SELECT i.*, "
+            "COALESCE(("
+            "  SELECT COUNT(*) FROM movements m "
+            "  WHERE m.invoice_no = i.invoice_no AND upper(m.direction)='IN'"
+            "), 0) AS receive_count "
+            "FROM invoices i "
+            "ORDER BY i.updated_at DESC, i.invoice_no COLLATE NOCASE"
+        ).fetchall()
+        out: list[InvoiceRecord] = []
+        for row in rows:
+            inv = self._row_to_invoice(row, receive_count=int(row["receive_count"] or 0))
+            if not q:
+                out.append(inv)
+                continue
+            blob = " ".join(
+                [
+                    inv.invoice_no,
+                    inv.supplier,
+                    inv.invoice_date,
+                    inv.notes,
+                    inv.attachment_name,
+                ]
+            ).lower()
+            if q in blob:
+                out.append(inv)
+        return out
+
+    def upsert_invoice(
+        self,
+        invoice_no: str,
+        *,
+        supplier: str = "",
+        invoice_date: str = "",
+        notes: str = "",
+        keep_attachment: bool = True,
+    ) -> InvoiceRecord:
+        assert self._conn is not None
+        key = invoice_no.strip()
+        if not key:
+            raise InventoryError("Invoice number is required.")
+        date_text = str(invoice_date or "").strip()
+        if date_text:
+            try:
+                datetime.strptime(date_text[:10], "%Y-%m-%d")
+                date_text = date_text[:10]
+            except ValueError as exc:
+                raise InventoryError("Invoice date must be YYYY-MM-DD.") from exc
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        existing = self.get_invoice(key)
+        attach_name = existing.attachment_name if existing and keep_attachment else ""
+        attach_rel = existing.attachment_rel if existing and keep_attachment else ""
+        # Prefer newly provided fields; empty string clears unless we keep prior non-empty
+        # when caller intentionally passes values (including blanks) we store them.
+        self._conn.execute(
+            "INSERT INTO invoices(invoice_no, supplier, invoice_date, notes, "
+            "attachment_name, attachment_rel, updated_at) "
+            "VALUES (?,?,?,?,?,?,?) "
+            "ON CONFLICT(invoice_no) DO UPDATE SET "
+            "supplier=excluded.supplier, "
+            "invoice_date=excluded.invoice_date, "
+            "notes=excluded.notes, "
+            "attachment_name=excluded.attachment_name, "
+            "attachment_rel=excluded.attachment_rel, "
+            "updated_at=excluded.updated_at",
+            (
+                key,
+                str(supplier or "").strip(),
+                date_text,
+                str(notes or "").strip(),
+                attach_name,
+                attach_rel,
+                now,
+            ),
+        )
+        self._persist()
+        inv = self.get_invoice(key)
+        if inv is None:
+            raise InventoryError("Failed to save invoice.")
+        return inv
+
+    def invoice_attachment_path(self, invoice_no: str) -> Path | None:
+        inv = self.get_invoice(invoice_no)
+        if not inv or not inv.attachment_rel:
+            return None
+        path = data_dir() / inv.attachment_rel
+        return path if path.is_file() else None
+
+    def attach_invoice_file(self, invoice_no: str, source_path: Path | str) -> InvoiceRecord:
+        assert self._conn is not None
+        key = invoice_no.strip()
+        if not key:
+            raise InventoryError("Invoice number is required before attaching a file.")
+        src = Path(source_path)
+        if not src.is_file():
+            raise InventoryError(f"Attachment not found: {src}")
+        # Ensure invoice row exists
+        if self.get_invoice(key) is None:
+            self.upsert_invoice(key, invoice_date=datetime.now().strftime("%Y-%m-%d"))
+
+        folder = attachments_dir() / "invoices" / _safe_invoice_folder(key)
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(folder, 0o700)
+        except OSError:
+            pass
+
+        # Remove previous attachment files in this invoice folder
+        for old in folder.iterdir():
+            if old.is_file():
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+
+        dest_name = src.name
+        dest = folder / dest_name
+        # Avoid clobbering if somehow same name collision mid-copy
+        if dest.exists():
+            stem, suf = dest.stem, dest.suffix
+            dest = folder / f"{stem}_{datetime.now().strftime('%H%M%S')}{suf}"
+            dest_name = dest.name
+        shutil.copy2(src, dest)
+        try:
+            os.chmod(dest, 0o600)
+        except OSError:
+            pass
+
+        rel = str(dest.relative_to(data_dir())).replace("\\", "/")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._conn.execute(
+            "UPDATE invoices SET attachment_name=?, attachment_rel=?, updated_at=? "
+            "WHERE invoice_no=?",
+            (dest_name, rel, now, key),
+        )
+        self._persist()
+        inv = self.get_invoice(key)
+        if inv is None:
+            raise InventoryError("Failed to attach file to invoice.")
+        return inv
+
+    def clear_invoice_attachment(self, invoice_no: str) -> InvoiceRecord:
+        assert self._conn is not None
+        inv = self.get_invoice(invoice_no)
+        if inv is None:
+            raise InventoryError(f"Unknown invoice: {invoice_no}")
+        if inv.attachment_rel:
+            path = data_dir() / inv.attachment_rel
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                pass
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._conn.execute(
+            "UPDATE invoices SET attachment_name='', attachment_rel='', updated_at=? "
+            "WHERE invoice_no=?",
+            (now, inv.invoice_no),
+        )
+        self._persist()
+        updated = self.get_invoice(inv.invoice_no)
+        if updated is None:
+            raise InventoryError("Failed to clear attachment.")
+        return updated
+
+    def export_invoices_template(self, path: Path) -> Path:
+        """Write a blank Excel template for invoice header import."""
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+
+        path = Path(path)
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Invoices"
+        headers = ["Invoice No", "Supplier", "Invoice Date", "Notes"]
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        ws.append(["INV-1001", "Example Supplier", datetime.now().strftime("%Y-%m-%d"), "Sample note"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(path)
+        return path
+
+    def import_invoices_workbook(self, path: Path) -> tuple[int, int]:
+        """Import invoice headers from Excel/CSV. Returns (created, updated)."""
+        path = Path(path)
+        if not path.exists():
+            raise InventoryError(f"Invoice file not found: {path}")
+
+        rows_data: list[tuple] = []
+        suffix = path.suffix.lower()
+        if suffix == ".csv":
+            with path.open("r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.reader(fh)
+                for row in reader:
+                    rows_data.append(tuple(row))
+        elif suffix in (".xlsx", ".xlsm"):
+            try:
+                wb = load_workbook(path, read_only=True, data_only=True)
+            except Exception as exc:  # noqa: BLE001
+                raise InventoryError(f"Failed to open invoice workbook: {exc}") from exc
+            try:
+                ws = wb[wb.sheetnames[0]]
+                rows_data = [tuple(r) for r in ws.iter_rows(values_only=True)]
+            finally:
+                wb.close()
+        else:
+            raise InventoryError("Invoice import supports .xlsx or .csv files.")
+
+        if not rows_data:
+            raise InventoryError("Invoice file is empty.")
+        header = rows_data[0]
+        headers = {
+            str(h).strip().lower(): i
+            for i, h in enumerate(header)
+            if h is not None and str(h).strip()
+        }
+
+        def col(*names: str) -> int | None:
+            for name in names:
+                if name.lower() in headers:
+                    return headers[name.lower()]
+            return None
+
+        i_no = col("invoice no", "invoice number", "invoice", "invoice_no")
+        i_sup = col("supplier", "vendor")
+        i_date = col("invoice date", "date", "invoice_date")
+        i_notes = col("notes", "note", "remarks")
+        if i_no is None:
+            raise InventoryError("Invoice file is missing an Invoice No column.")
+
+        created = updated = 0
+        for row in rows_data[1:]:
+            if not row or all(c is None or str(c).strip() == "" for c in row):
+                continue
+            inv_no = str(_cell(row, i_no) or "").strip()
+            if not inv_no:
+                continue
+            supplier = str(_cell(row, i_sup) or "").strip() if i_sup is not None else ""
+            raw_date = _cell(row, i_date) if i_date is not None else ""
+            if hasattr(raw_date, "strftime"):
+                invoice_date = raw_date.strftime("%Y-%m-%d")  # type: ignore[union-attr]
+            else:
+                invoice_date = str(raw_date or "").strip()[:10]
+            notes = str(_cell(row, i_notes) or "").strip() if i_notes is not None else ""
+            existed = self.get_invoice(inv_no) is not None
+            self.upsert_invoice(
+                inv_no,
+                supplier=supplier,
+                invoice_date=invoice_date,
+                notes=notes,
+                keep_attachment=True,
+            )
+            if existed:
+                updated += 1
+            else:
+                created += 1
+        return created, updated
+
     def adjust_qty(
         self,
         sku: str,
@@ -1179,6 +1525,10 @@ class WarehouseStore:
         *,
         invoice_no: str = "",
         note: str = "",
+        supplier: str = "",
+        invoice_date: str = "",
+        invoice_notes: str = "",
+        attachment_path: str | Path | None = None,
     ) -> MovementResult:
         if qty <= 0:
             raise InventoryError("Quantity must be a positive whole number.")
@@ -1211,6 +1561,19 @@ class WarehouseStore:
                 )
             qty_after = qty_before - qty
 
+        inv_key = str(invoice_no).strip()
+        mov_note = str(note or invoice_notes or "").strip()
+        if direction == "IN" and inv_key:
+            self.upsert_invoice(
+                inv_key,
+                supplier=supplier,
+                invoice_date=invoice_date or datetime.now().strftime("%Y-%m-%d"),
+                notes=invoice_notes if invoice_notes is not None else "",
+                keep_attachment=True,
+            )
+            if attachment_path:
+                self.attach_invoice_file(inv_key, attachment_path)
+
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self._conn.execute(
             "UPDATE items SET qty_on_hand=?, updated_at=? WHERE sys_sku=?",
@@ -1230,8 +1593,8 @@ class WarehouseStore:
                 qty_before,
                 qty_after,
                 item.location,
-                str(invoice_no).strip(),
-                note,
+                inv_key,
+                mov_note,
             ),
         )
         self._persist()
@@ -1245,13 +1608,14 @@ class WarehouseStore:
             qty=qty,
             qty_before=qty_before,
             qty_after=qty_after,
-            invoice_no=str(invoice_no).strip(),
+            invoice_no=inv_key,
         )
 
     def clear_all(self) -> None:
         assert self._conn is not None
         self._conn.execute("DELETE FROM movements")
         self._conn.execute("DELETE FROM items")
+        self._conn.execute("DELETE FROM invoices")
         self._conn.execute("DELETE FROM meta WHERE key='seed_imported_at'")
         self._persist()
 

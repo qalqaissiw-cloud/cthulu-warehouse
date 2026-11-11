@@ -18,7 +18,7 @@ Outputs:
 | `dist\SynergyWarehouse.exe` | Encrypted standalone app |
 | `dist\windows-release\` | Ready-to-copy folder |
 | `dist\SynergyWarehouse-Windows.zip` | ZIP for USB / share |
-| `dist\installer\SynergyWarehouse-Setup-1.2.2.exe` | Windows installer (if Inno Setup present) |
+| `dist\installer\SynergyWarehouse-Setup-1.3.0.exe` | Windows installer (if Inno Setup present) |
 
 ## Install on the test device
 

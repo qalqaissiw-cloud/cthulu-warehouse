@@ -2,7 +2,7 @@
 ; Build encrypted dist\SynergyWarehouse.exe first, then compile this script with ISCC.
 
 #define MyAppName "Synergy Auto Warehouse Inv System"
-#define MyAppVersion "1.2.2"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Synergy Warehouse"
 #define MyAppExeName "SynergyWarehouse.exe"
 #define MyAppId "{{8F3C2A91-6B47-4E1D-9C55-A1B2C3D4E5F6}"
