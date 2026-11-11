@@ -7,7 +7,7 @@
 
 #define MyAppName "Cthulu Warehouse"
 #define MyAppVersion "1.5.0"
-#define MyAppPublisher "Cthulu Open Source"
+#define MyAppPublisher "Qais Alqaissi"
 #define MyAppExeName "Cthulu.exe"
 #define MyAppId "{{B2E91F04-8C33-4A7D-9E18-7D4F6A1B0C22}"
 

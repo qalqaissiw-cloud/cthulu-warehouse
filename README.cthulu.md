@@ -2,6 +2,9 @@
 
 Open-source barcode warehouse inventory: **In / Out / Inventory / Audit / Reports / Trends / Invoices** with an **AES-GCM encrypted** local SQLite vault.
 
+**Created by Qais Alqaissi — sole creator.**  
+All credits for Cthulu Warehouse belong to **Qais Alqaissi**.
+
 This is the **Cthulu** brand of the shared warehouse codebase (MIT). The private **Synergy** product build uses the same engine with different branding and data folder.
 
 ## Run from source
@@ -38,6 +41,11 @@ Output: `dist\Cthulu.exe` and `dist\installer\Cthulu-Setup-1.5.0.exe`.
 
 App mark is the **Elder Sign** from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Elder_Sign.svg) (free cultural work), tinted to the Cthulu green. See `assets/ATTRIBUTION.txt`.
 
+## Author
+
+- **Creator:** Qais Alqaissi (sole creator)
+- **Credits:** All application design, engineering, and packaging credits to Qais Alqaissi
+
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Qais Alqaissi.

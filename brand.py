@@ -86,6 +86,8 @@ class BrandProfile:
     logo_png: Path | None = None
     logo_ico: Path | None = None
     license_note: str = ""
+    creator: str = ""
+    credits: str = ""
     include_seed_in_setup: bool = True
     polish: bool = False  # Cthulu UI polish extras
 
@@ -105,6 +107,8 @@ PROFILES: dict[str, BrandProfile] = {
         logo_png=None,
         logo_ico=None,
         license_note="Proprietary product build.",
+        creator="",
+        credits="",
         include_seed_in_setup=True,
         polish=False,
     ),
@@ -113,7 +117,7 @@ PROFILES: dict[str, BrandProfile] = {
         app_brand="Cthulu",
         app_title="Cthulu Warehouse",
         app_short="Cthulu",
-        publisher="Cthulu Open Source",
+        publisher="Qais Alqaissi",
         exe_name="Cthulu",
         data_dirname_win="Cthulu",
         data_dirname_posix="cthulu",
@@ -122,6 +126,11 @@ PROFILES: dict[str, BrandProfile] = {
         logo_png=ASSETS / "cthulu-mark.png",
         logo_ico=ASSETS / "cthulu.ico",
         license_note="MIT-licensed open-source warehouse inventory.",
+        creator="Qais Alqaissi",
+        credits=(
+            "Created by Qais Alqaissi — sole creator. "
+            "All credits for Cthulu Warehouse belong to Qais Alqaissi."
+        ),
         include_seed_in_setup=False,
         polish=True,
     ),

@@ -1309,7 +1309,11 @@ class SynergyApp(tk.Tk):
             cursor="hand2",
         )
         self.brand_label.pack(anchor="w")
-        tag = "Open Source Warehouse" if self.brand.id == "cthulu" else "Auto Warehouse"
+        tag = (
+            "by Qais Alqaissi"
+            if self.brand.id == "cthulu"
+            else "Auto Warehouse"
+        )
         self.brand_tag = tk.Label(
             brand_text,
             text=tag,
@@ -3152,6 +3156,29 @@ class SynergyApp(tk.Tk):
             justify="left",
             anchor="w",
         ).pack(anchor="w", pady=(6, 0))
+        # Creator credits — Cthulu open-source build only
+        if self.brand.id == "cthulu" and (self.brand.creator or self.brand.credits):
+            tk.Label(
+                about_i,
+                text=self.brand.credits
+                or f"Created by {self.brand.creator}.",
+                font=(self.font_ui, 11, "bold"),
+                fg=C["blue_glow"] if "blue_glow" in C else C["blue"],
+                bg=C["surface"],
+                wraplength=720,
+                justify="left",
+                anchor="w",
+            ).pack(anchor="w", pady=(10, 0))
+            tk.Label(
+                about_i,
+                text="Sole author of the application design, engineering, and packaging.",
+                font=(self.font_ui, 9),
+                fg=C["muted"],
+                bg=C["surface"],
+                wraplength=720,
+                justify="left",
+                anchor="w",
+            ).pack(anchor="w", pady=(4, 0))
         tk.Label(
             about_i,
             text=f"Brand profile · {self.brand.id}  ·  vault {data_dir()}",
