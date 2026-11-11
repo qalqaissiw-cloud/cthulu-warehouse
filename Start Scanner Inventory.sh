@@ -2,15 +2,27 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")")"
 
+BRAND="${WAREHOUSE_BRAND:-synergy}"
+for arg in "$@"; do
+  case "$arg" in
+    --brand=cthulu|--cthulu) BRAND=cthulu ;;
+    --brand=synergy|--synergy) BRAND=synergy ;;
+  esac
+done
+export WAREHOUSE_BRAND="$BRAND"
+
 # Prefer a prebuilt encrypted binary if present
+if [[ "$BRAND" == "cthulu" && -x "./dist/Cthulu" ]]; then
+  exec "./dist/Cthulu"
+fi
+if [[ "$BRAND" == "synergy" && -x "./dist/SynergyWarehouse" ]]; then
+  exec "./dist/SynergyWarehouse"
+fi
 if [[ -x "./dist/SynergyWarehouse" ]]; then
   exec "./dist/SynergyWarehouse"
 fi
-if [[ -x "./SynergyWarehouse" ]]; then
-  exec "./SynergyWarehouse"
-fi
-if [[ -x "./dist/Cuthulu" ]]; then
-  exec "./dist/Cuthulu"
+if [[ -x "./dist/Cthulu" ]]; then
+  exec "./dist/Cthulu"
 fi
 if [[ -x "./dist/ScannerInventory" ]]; then
   exec "./dist/ScannerInventory"
@@ -37,5 +49,5 @@ if ! python -c "import openpyxl, cryptography, arabic_reshaper, bidi" 2>/dev/nul
   python -m pip install -r requirements.txt
 fi
 
-echo "Starting Synergy Warehouse..."
-exec python -B app.py
+echo "Starting warehouse ($BRAND)..."
+exec python -B app.py --brand="$BRAND"

@@ -240,19 +240,84 @@ def stock_alert_level(item: Item, *, near_within: int = NEAR_MIN_WITHIN) -> str 
     return None
 
 
-def data_dir() -> Path:
+def _legacy_cthulu_data_dir() -> Path:
+    """Pre-1.5 Synergy vault path (shared name with Cthulu OSS)."""
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        path = base / "Cthulu"
+        return base / "Cthulu"
+    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "cthulu"
+
+
+def data_dir() -> Path:
+    """Brand-specific vault directory (Synergy and Cthulu stay separate)."""
+    try:
+        from brand import get_brand
+
+        brand = get_brand()
+        win_name = brand.data_dirname_win
+        posix_name = brand.data_dirname_posix
+    except Exception:  # noqa: BLE001
+        win_name, posix_name = "SynergyWarehouse", "synergy-warehouse"
+
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        path = base / win_name
     else:
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-        path = base / "cthulu"
+        path = base / posix_name
     path.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(path, 0o700)
     except OSError:
         pass
     return path
+
+
+def maybe_migrate_synergy_vault_from_legacy() -> bool:
+    """One-time copy of legacy %LOCALAPPDATA%/Cthulu vault into SynergyWarehouse.
+
+    Leaves the old folder intact. Only runs for the Synergy brand when the new
+    vault has no database yet and the legacy vault has one.
+    """
+    try:
+        from brand import get_brand
+
+        if get_brand().id != "synergy":
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+
+    dest = data_dir()
+    dest_db = dest / "warehouse.db.enc"
+    if dest_db.exists() and dest_db.stat().st_size > 0:
+        return False
+
+    src = _legacy_cthulu_data_dir()
+    src_db = src / "warehouse.db.enc"
+    if not src_db.exists() or src_db.stat().st_size <= 0:
+        return False
+
+    # Copy DB + salt + attachments tree
+    shutil.copy2(src_db, dest_db)
+    src_salt = src / ".machine_salt"
+    if src_salt.exists():
+        shutil.copy2(src_salt, dest / ".machine_salt")
+    src_att = src / "attachments"
+    if src_att.is_dir():
+        dest_att = dest / "attachments"
+        if dest_att.exists():
+            shutil.rmtree(dest_att, ignore_errors=True)
+        shutil.copytree(src_att, dest_att)
+    marker = dest / ".migrated_from_legacy_cthulu"
+    try:
+        marker.write_text(
+            f"copied from {src}\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    return True
 
 
 def attachments_dir() -> Path:
@@ -313,7 +378,7 @@ def _encrypt_bytes(plain: bytes) -> bytes:
 
 def _decrypt_bytes(blob: bytes) -> bytes:
     if not blob.startswith(b"CTH1"):
-        raise InventoryError("Warehouse database is not a valid Cthulu encrypted file.")
+        raise InventoryError("Warehouse database is not a valid encrypted vault file.")
     key = _derive_key()
     nonce = blob[4:16]
     token = blob[16:]
@@ -982,7 +1047,13 @@ class WarehouseStore:
 
         wo = wb.active
         wo.title = "Outlook"
-        wo.append(["Synergy Auto Warehouse Inv System — trend outlook"])
+        try:
+            from brand import get_brand
+
+            title = f"{get_brand().app_title} — trend outlook"
+        except Exception:  # noqa: BLE001
+            title = "Warehouse — trend outlook"
+        wo.append([title])
         wo["A1"].font = Font(bold=True, size=14)
         wo.append(["Ready", "Yes" if forecast.ready else "No"])
         wo.append(["Months used", ", ".join(forecast.months_used) or "—"])
@@ -1051,7 +1122,13 @@ class WarehouseStore:
         wb = Workbook()
         ws = wb.active
         ws.title = "Daily Summary"
-        ws.append(["Synergy Auto Warehouse Inv System — daily stock report"])
+        try:
+            from brand import get_brand
+
+            title = f"{get_brand().app_title} — daily stock report"
+        except Exception:  # noqa: BLE001
+            title = "Warehouse — daily stock report"
+        ws.append([title])
         ws["A1"].font = Font(bold=True, size=14)
         ws.append(["Date", summary.date])
         ws.append([])
@@ -2025,9 +2102,10 @@ def _seed_candidates(seed_path: Path | None = None) -> list[Path]:
 def open_warehouse(seed_path: Path | None = None) -> WarehouseStore:
     """Open encrypted DB; auto-seed only on a truly empty first-run vault.
 
-    Upgrades keep %LOCALAPPDATA%/Cthulu (or ~/.local/share/cthulu) intact — Setup
-    only replaces the application binary, never this vault.
+    Setup upgrades replace the app binary only — brand vault folders are never wiped.
+    Synergy may one-time-copy a legacy Cthulu-named vault into SynergyWarehouse.
     """
+    maybe_migrate_synergy_vault_from_legacy()
     store = WarehouseStore()
     store.open()
     # Existing vault with SKUs or a prior seed marker: never re-import / wipe

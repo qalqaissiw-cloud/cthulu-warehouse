@@ -1,5 +1,7 @@
 # Synergy Auto Warehouse Inv System
 
+**Dual brand:** product builds default to Synergy (`python app.py` / `build.py --brand synergy`). Open-source **Cthulu** uses `--brand cthulu` — see [README.cthulu.md](README.cthulu.md) and [LICENSE](LICENSE).
+
 Warehouse barcode system: **In / Out / Inventory / Audit / Reports** with a dark sidebar shell and an **AES-GCM encrypted SQLite** vault that survives restarts.
 
 Works on **Windows** and **Linux**.

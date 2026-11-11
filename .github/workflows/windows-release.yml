@@ -9,6 +9,10 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        brand: [synergy, cthulu]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,33 +26,67 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-build.txt
+          python -m pip install pillow
 
       - name: Build encrypted EXE
-        run: python build.py
+        env:
+          WAREHOUSE_BRAND: ${{ matrix.brand }}
+        run: python build.py --brand ${{ matrix.brand }}
 
-      - name: Stage release
+      - name: Stage Synergy release
+        if: matrix.brand == 'synergy'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/windows-release | Out-Null
-          Copy-Item dist/SynergyWarehouse.exe dist/windows-release/
-          if (Test-Path "For qais.xlsx") { Copy-Item "For qais.xlsx" dist/windows-release/ }
-          Copy-Item README.md, WINDOWS.md dist/windows-release/ -ErrorAction SilentlyContinue
-          Copy-Item installer/Install-Portable.ps1 dist/windows-release/
-          Compress-Archive -Path dist/windows-release/* -DestinationPath dist/SynergyWarehouse-Windows.zip -Force
+          New-Item -ItemType Directory -Force -Path dist/windows-release-synergy | Out-Null
+          Copy-Item dist/SynergyWarehouse.exe dist/windows-release-synergy/
+          if (Test-Path "For qais.xlsx") { Copy-Item "For qais.xlsx" dist/windows-release-synergy/ }
+          Copy-Item README.md, WINDOWS.md dist/windows-release-synergy/ -ErrorAction SilentlyContinue
+          Copy-Item installer/Install-Portable.ps1 dist/windows-release-synergy/
+          Compress-Archive -Path dist/windows-release-synergy/* -DestinationPath dist/SynergyWarehouse-Windows.zip -Force
+
+      - name: Stage Cthulu release
+        if: matrix.brand == 'cthulu'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/windows-release-cthulu | Out-Null
+          Copy-Item dist/Cthulu.exe dist/windows-release-cthulu/
+          Copy-Item README.cthulu.md dist/windows-release-cthulu/README.md -ErrorAction SilentlyContinue
+          Copy-Item LICENSE dist/windows-release-cthulu/ -ErrorAction SilentlyContinue
+          if (Test-Path assets) { Copy-Item -Recurse assets dist/windows-release-cthulu/assets }
+          Copy-Item installer/Install-Portable.ps1 dist/windows-release-cthulu/
+          Compress-Archive -Path dist/windows-release-cthulu/* -DestinationPath dist/Cthulu-Windows.zip -Force
 
       - name: Install Inno Setup
         run: choco install innosetup -y
 
-      - name: Compile installer
+      - name: Compile Synergy installer
+        if: matrix.brand == 'synergy'
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\Cthulu.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\Synergy.iss
 
-      - name: Upload artifacts
+      - name: Compile Cthulu installer
+        if: matrix.brand == 'cthulu'
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\CthuluOSS.iss
+
+      - name: Upload Synergy artifacts
+        if: matrix.brand == 'synergy'
         uses: actions/upload-artifact@v4
         with:
           name: synergy-windows-setup
           path: |
             dist/SynergyWarehouse.exe
             dist/SynergyWarehouse-Windows.zip
-            dist/installer/*.exe
-            dist/windows-release/**
+            dist/installer/SynergyWarehouse-Setup-*.exe
+            dist/windows-release-synergy/**
+
+      - name: Upload Cthulu artifacts
+        if: matrix.brand == 'cthulu'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cthulu-windows-setup
+          path: |
+            dist/Cthulu.exe
+            dist/Cthulu-Windows.zip
+            dist/installer/Cthulu-Setup-*.exe
+            dist/windows-release-cthulu/**

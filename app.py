@@ -1,4 +1,4 @@
-"""Synergy Auto Warehouse Inv System — encrypted warehouse inventory shell."""
+"""Warehouse inventory shell — Synergy (product) or Cthulu (open-source) brand."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 import arabic_reshaper
 from bidi.algorithm import get_display
 
+from brand import asset_path, get_brand, resolve_brand_id, set_brand
 from db_store import (
     DEFAULT_SEED,
     NEAR_MIN_WITHIN,
@@ -33,6 +34,13 @@ from db_store import (
     parse_location_code,
     stock_alert_level,
 )
+
+# Resolve brand before colors / titles are bound for the UI module.
+_BRAND = set_brand(resolve_brand_id())
+APP_BRAND = _BRAND.app_brand
+APP_TITLE = _BRAND.app_title
+APP_SHORT = _BRAND.app_short
+C = dict(_BRAND.colors)
 
 # Authorship watermark only — never rendered in normal UI chrome.
 # Decode locally if you need to prove who built this (e.g. portfolio / CV).
@@ -64,41 +72,8 @@ _MAKER_SIGN = " · ".join(
     ("synergy.auto.warehouse", "inv.system", _MAKER_MARK.lower().replace(" ", "."))
 )
 
-APP_BRAND = "Synergy"
-APP_TITLE = "Synergy Auto Warehouse Inv System"
-APP_SHORT = "Synergy Warehouse"
 SIDEBAR_W = 300
 SIDEBAR_W_COLLAPSED = 84
-
-C = {
-    # Cool industrial warehouse — teal accent, soft paper workspace
-    "bg": "#E6EDF2",
-    "surface": "#FFFFFF",
-    "surface_2": "#F7FAFC",
-    "ink": "#0A1520",
-    "muted": "#5A6B7A",
-    "line": "#D0DBE5",
-    "line_strong": "#B7C6D3",
-    "blue": "#0E7C96",
-    "blue_soft": "#DFF3F7",
-    "blue_hover": "#0A5F74",
-    "blue_glow": "#3EC4D9",
-    "ok": "#1B8A55",
-    "ok_soft": "#E5F6EC",
-    "err": "#C0392B",
-    "err_bg": "#FDECEA",
-    "row_alt": "#F3F7FA",
-    "sidebar": "#0C141C",
-    "sidebar_elev": "#162230",
-    "sidebar_text": "#8FA3B5",
-    "sidebar_active": "#F4F8FB",
-    "sidebar_accent": "#2EC4D9",
-    "selling": "#0E7C96",
-    "workshop": "#D4831A",
-    "garage": "#1B8A55",
-    "warn_soft": "#FFF5E8",
-    "shadow": "#C5D2DD",
-}
 
 REASON_COLORS = {
     "Selling": C["selling"],
@@ -394,8 +369,11 @@ def _ease_in_out(t: float) -> float:
 class SynergyApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
+        self.brand = get_brand()
         self.title(APP_TITLE)
         self.configure(bg=C["bg"])
+        self._brand_logo_image = None
+        self._apply_window_icon()
         self._fit_main_window()
 
         self.font_ui = pick_font(
@@ -477,6 +455,60 @@ class SynergyApp(tk.Tk):
         self.after(120, self._animate_startup)
 
     # --- Boot / lifecycle ---
+    def _apply_window_icon(self) -> None:
+        """Set taskbar/window icon from brand assets when available."""
+        ico = self.brand.logo_ico
+        png = self.brand.logo_png
+        try:
+            if ico and Path(ico).exists() and sys.platform == "win32":
+                self.iconbitmap(default=str(ico))
+                return
+        except Exception:  # noqa: BLE001
+            pass
+        path = None
+        if png and Path(png).exists():
+            path = Path(png)
+        else:
+            candidate = asset_path("cthulu-mark.png")
+            if candidate.exists() and self.brand.id == "cthulu":
+                path = candidate
+        if path is None:
+            return
+        try:
+            img = tk.PhotoImage(file=str(path))
+            self._brand_logo_image = img
+            self.iconphoto(True, img)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _load_brand_logo(self, *, size: int = 32):
+        """Return a PhotoImage for the sidebar mark, or None."""
+        if self.brand.id != "cthulu":
+            return None
+        path = asset_path("cthulu-mark-256.png")
+        if not path.exists():
+            path = asset_path("cthulu-mark.png")
+        if not path.exists():
+            return None
+        try:
+            from PIL import Image, ImageTk
+
+            img = Image.open(path).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(img)
+            self._brand_logo_image = photo
+            return photo
+        except Exception:  # noqa: BLE001
+            try:
+                photo = tk.PhotoImage(file=str(path))
+                # subsample roughly to size if huge
+                if photo.width() > size * 2:
+                    factor = max(1, photo.width() // size)
+                    photo = photo.subsample(factor, factor)
+                self._brand_logo_image = photo
+                return photo
+            except Exception:  # noqa: BLE001
+                return None
+
     def _boot(self) -> None:
         try:
             self.store = open_warehouse(DEFAULT_SEED if DEFAULT_SEED.exists() else None)
@@ -1243,7 +1275,8 @@ class SynergyApp(tk.Tk):
         self._refresh_sidebar_path()
 
         # Brand header
-        top = tk.Frame(parent, bg=C["sidebar"], padx=14, pady=12)
+        top_pad = 10 if self.brand.polish else 12
+        top = tk.Frame(parent, bg=C["sidebar"], padx=14, pady=top_pad)
         top.pack(side=tk.TOP, fill=tk.X)
         self._sidebar_top = top
         brand_row = tk.Frame(top, bg=C["sidebar"])
@@ -1257,6 +1290,10 @@ class SynergyApp(tk.Tk):
             bg=C["sidebar"],
             cursor="hand2",
         )
+        logo = self._load_brand_logo(size=36 if self.brand.polish else 28)
+        if logo is not None:
+            self.brand_mark.configure(image=logo, text="")
+            self.brand_mark.image = logo  # keep ref
         self.brand_mark.pack(side=tk.LEFT)
         self.brand_mark.bind("<Button-1>", self._on_brand_click)
 
@@ -1265,16 +1302,17 @@ class SynergyApp(tk.Tk):
         self.brand_label = tk.Label(
             brand_text,
             text=APP_BRAND,
-            font=(self.font_display, 15, "bold"),
+            font=(self.font_display, 16 if self.brand.polish else 15, "bold"),
             fg=C["sidebar_active"],
             bg=C["sidebar"],
             anchor="w",
             cursor="hand2",
         )
         self.brand_label.pack(anchor="w")
+        tag = "Open Source Warehouse" if self.brand.id == "cthulu" else "Auto Warehouse"
         self.brand_tag = tk.Label(
             brand_text,
-            text="Auto Warehouse",
+            text=tag,
             font=(self.font_ui, 8),
             fg=C["sidebar_text"],
             bg=C["sidebar"],
@@ -3099,13 +3137,31 @@ class SynergyApp(tk.Tk):
         about, about_i = self._card(page)
         about.pack(fill=tk.X, pady=(0, 10))
         self._section_head(about_i, APP_TITLE)
+        about_line = (
+            f"{self.brand.license_note} Barcode warehouse inventory with encrypted local storage."
+            if self.brand.license_note
+            else "Barcode warehouse inventory with encrypted local storage."
+        )
         tk.Label(
             about_i,
-            text="Barcode warehouse inventory with encrypted local storage.",
+            text=about_line,
             font=(self.font_ui, 10),
             fg=C["muted"],
             bg=C["surface"],
+            wraplength=720,
+            justify="left",
+            anchor="w",
         ).pack(anchor="w", pady=(6, 0))
+        tk.Label(
+            about_i,
+            text=f"Brand profile · {self.brand.id}  ·  vault {data_dir()}",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["surface"],
+            wraplength=720,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(4, 0))
 
         card, inner = self._card(page)
         card.pack(fill=tk.X)
@@ -5639,13 +5695,27 @@ class SynergyApp(tk.Tk):
         return chosen["value"]
 
 
-# Backward-compatible alias
+# Backward-compatible aliases
 CthuluApp = SynergyApp
+WarehouseApp = SynergyApp
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     # _MAKER_SIGN stays referenced so the maker mark cannot be tree-shaken away.
     _ = _MAKER_SIGN
+    args = list(sys.argv[1:] if argv is None else argv)
+    # Re-bind module colors if CLI brand differs from import-time default
+    brand = set_brand(resolve_brand_id(args))
+    global APP_BRAND, APP_TITLE, APP_SHORT, C, REASON_COLORS, _BRAND
+    _BRAND = brand
+    APP_BRAND = brand.app_brand
+    APP_TITLE = brand.app_title
+    APP_SHORT = brand.app_short
+    C.clear()
+    C.update(brand.colors)
+    REASON_COLORS["Selling"] = C["selling"]
+    REASON_COLORS["Workshop"] = C["workshop"]
+    REASON_COLORS["Garage"] = C["garage"]
     app = SynergyApp()
     app.mainloop()
     return 0

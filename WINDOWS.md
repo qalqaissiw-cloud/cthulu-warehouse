@@ -1,6 +1,11 @@
-# Synergy Warehouse — Windows encrypted package
+# Synergy / Cthulu — Windows encrypted packages
 
-Build a **PyArmor-obfuscated** standalone `SynergyWarehouse.exe` plus an installer for another Windows PC.
+One codebase, two brands:
+
+| Brand | EXE | Setup | Vault |
+|-------|-----|-------|-------|
+| **Synergy** (product) | `SynergyWarehouse.exe` | `SynergyWarehouse-Setup-1.5.0.exe` | `%LOCALAPPDATA%\SynergyWarehouse` |
+| **Cthulu** (open source) | `Cthulu.exe` | `Cthulu-Setup-1.5.0.exe` | `%LOCALAPPDATA%\Cthulu` |
 
 > Windows EXE must be built **on Windows** (PyInstaller does not cross-compile from Linux).
 
@@ -8,44 +13,29 @@ Build a **PyArmor-obfuscated** standalone `SynergyWarehouse.exe` plus an install
 
 1. Copy this whole `scanner-inventory` folder to the Windows machine.
 2. Install **Python 3.11+** (check “Add python.exe to PATH”).
-3. Optional but recommended: install [Inno Setup 6](https://jrsoftware.org/isinfo.php) for `SynergyWarehouse-Setup-*.exe`.
-4. Double-click **`Build Windows Package.bat`**.
+3. Optional but recommended: install [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+4. Build Synergy: `python build.py --brand synergy` then `ISCC installer\Synergy.iss`
+5. Build Cthulu: `python build.py --brand cthulu` then `ISCC installer\CthuluOSS.iss`
 
-Outputs:
+Or double-click **`Build Windows Package.bat`** (builds Synergy by default; pass `cthulu` as first arg for OSS).
 
-| Path | What |
-|------|------|
-| `dist\SynergyWarehouse.exe` | Encrypted standalone app |
-| `dist\windows-release\` | Ready-to-copy folder |
-| `dist\SynergyWarehouse-Windows.zip` | ZIP for USB / share |
-| `dist\installer\SynergyWarehouse-Setup-1.4.1.exe` | Windows installer (if Inno Setup present) |
+## Upgrades
 
-## Install / upgrade on the test device
+Run the newer Setup over the old one (same product AppId per brand). Setup replaces only the EXE. Vault folders are **never** overwritten or deleted. Seed workbook (Synergy only) uses `onlyifdoesntexist`.
 
-### Option A — Setup.exe (preferred)
-Run `SynergyWarehouse-Setup-1.4.1.exe` → installs under Program Files (or per-user) and offers a desktop shortcut.
+Synergy 1.5+ uses `%LOCALAPPDATA%\SynergyWarehouse`. On first launch, if that vault is empty but a legacy `%LOCALAPPDATA%\Cthulu` vault exists, Synergy copies it once (legacy folder left intact).
 
-**Upgrades:** run the newer Setup over the old one (same product id). Setup replaces only `SynergyWarehouse.exe` in the install folder. Encrypted stock, movements, invoices, and attachments in `%LOCALAPPDATA%\Cthulu` are **not** overwritten or deleted. The optional seed workbook is copied only if missing (`onlyifdoesntexist`).
-
-### Option B — Portable PowerShell install
-From the unzipped release folder:
+## Portable install
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File Install-Portable.ps1
+powershell -ExecutionPolicy Bypass -File Install-Portable.ps1 -Brand synergy
+powershell -ExecutionPolicy Bypass -File Install-Portable.ps1 -Brand cthulu
 ```
-
-Installs to `%LOCALAPPDATA%\Cthulu\` and creates Start Menu / Desktop shortcuts.
 
 ## What “encrypted” means
 
-1. **App code** — PyArmor obfuscates `app.py` / `db_store.py` before PyInstaller packs them (no plain source in the EXE).
-2. **Warehouse data** — AES-GCM encrypted SQLite at `%LOCALAPPDATA%\Cthulu\warehouse.db.enc`, machine-bound key. Survives restarts; not a plaintext Excel file.
-
-This is strong against casual copying/editing of data and source, not unbreakable DRM.
-
-## First run / seed data
-
-If `For qais.xlsx` is next to the EXE (installer includes it when present), the first launch imports it into the encrypted DB automatically.
+1. **App code** — PyArmor obfuscates sources before PyInstaller packs them.
+2. **Warehouse data** — AES-GCM encrypted SQLite in the brand vault folder, machine-bound key.
 
 ## Scanner
 
@@ -53,5 +43,4 @@ Barcode scans match **Sys SKU**.
 
 ## Uninstall
 
-Use Windows “Apps & features”, or delete `%LOCALAPPDATA%\Cthulu\` for a portable install.  
-Uninstall removes the app; it leaves the encrypted DB and attachments unless you delete `%LOCALAPPDATA%\Cthulu` manually.
+Removes the app under Program Files; vault data stays until you delete the LocalAppData folder manually.
