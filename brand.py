@@ -128,10 +128,7 @@ PROFILES: dict[str, BrandProfile] = {
         logo_ico=ASSETS / "cthulu.ico",
         license_note="MIT-licensed open-source warehouse inventory.",
         creator="Qais Alqaissi",
-        credits=(
-            "Created by Qais Alqaissi — sole creator. "
-            "All credits for Cthulu Warehouse belong to Qais Alqaissi."
-        ),
+        credits="Created by Qais Alqaissi",
         include_seed_in_setup=False,
         polish=True,
     ),
