@@ -18,12 +18,14 @@ Outputs:
 | `dist\SynergyWarehouse.exe` | Encrypted standalone app |
 | `dist\windows-release\` | Ready-to-copy folder |
 | `dist\SynergyWarehouse-Windows.zip` | ZIP for USB / share |
-| `dist\installer\SynergyWarehouse-Setup-1.4.0.exe` | Windows installer (if Inno Setup present) |
+| `dist\installer\SynergyWarehouse-Setup-1.4.1.exe` | Windows installer (if Inno Setup present) |
 
-## Install on the test device
+## Install / upgrade on the test device
 
 ### Option A — Setup.exe (preferred)
-Run `SynergyWarehouse-Setup-1.4.0.exe` → installs under Program Files (or per-user) and offers a desktop shortcut.
+Run `SynergyWarehouse-Setup-1.4.1.exe` → installs under Program Files (or per-user) and offers a desktop shortcut.
+
+**Upgrades:** run the newer Setup over the old one (same product id). Setup replaces only `SynergyWarehouse.exe` in the install folder. Encrypted stock, movements, invoices, and attachments in `%LOCALAPPDATA%\Cthulu` are **not** overwritten or deleted. The optional seed workbook is copied only if missing (`onlyifdoesntexist`).
 
 ### Option B — Portable PowerShell install
 From the unzipped release folder:
@@ -52,4 +54,4 @@ Barcode scans match **Sys SKU**.
 ## Uninstall
 
 Use Windows “Apps & features”, or delete `%LOCALAPPDATA%\Cthulu\` for a portable install.  
-The installer leaves the encrypted DB in place unless you delete that folder manually.
+Uninstall removes the app; it leaves the encrypted DB and attachments unless you delete `%LOCALAPPDATA%\Cthulu` manually.

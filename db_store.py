@@ -1996,30 +1996,58 @@ class WarehouseStore:
             wb.close()
 
 
+def _seed_candidates(seed_path: Path | None = None) -> list[Path]:
+    """Resolve possible first-run seed workbooks (never used when vault already has data)."""
+    candidates: list[Path] = []
+    if seed_path:
+        candidates.append(Path(seed_path))
+    # Next to the running EXE (Windows Setup / portable install folder)
+    try:
+        if getattr(sys, "frozen", False):
+            candidates.append(Path(sys.executable).resolve().parent / "For qais.xlsx")
+    except Exception:  # noqa: BLE001
+        pass
+    here = Path(__file__).resolve().parent
+    candidates.append(here / "For qais.xlsx")
+    candidates.append(DEFAULT_SEED)
+    # De-dupe while preserving order
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for path in candidates:
+        key = str(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(path)
+    return unique
+
+
 def open_warehouse(seed_path: Path | None = None) -> WarehouseStore:
-    """Open encrypted DB and seed from Excel on first run."""
+    """Open encrypted DB; auto-seed only on a truly empty first-run vault.
+
+    Upgrades keep %LOCALAPPDATA%/Cthulu (or ~/.local/share/cthulu) intact — Setup
+    only replaces the application binary, never this vault.
+    """
     store = WarehouseStore()
     store.open()
-    if store.needs_seed():
-        candidates = []
-        if seed_path:
-            candidates.append(Path(seed_path))
-        candidates.append(DEFAULT_SEED)
-        # bundled next to app
-        here = Path(__file__).resolve().parent
-        candidates.append(here / "For qais.xlsx")
-        candidates.append(Path("/home/cipher/Downloads/For qais.xlsx"))
-        imported = False
-        last_err = None
-        for cand in candidates:
-            if cand.exists():
-                try:
-                    store.import_seed_workbook(cand)
-                    imported = True
-                    break
-                except InventoryError as exc:
-                    last_err = exc
-        if not imported and last_err:
-            # leave empty DB; UI can prompt
-            pass
+    # Existing vault with SKUs or a prior seed marker: never re-import / wipe
+    if not store.needs_seed():
+        return store
+    if store.item_count() > 0:
+        return store
+
+    imported = False
+    last_err: InventoryError | None = None
+    for cand in _seed_candidates(seed_path):
+        if not cand.exists():
+            continue
+        try:
+            store.import_seed_workbook(cand, replace=False)
+            imported = True
+            break
+        except InventoryError as exc:
+            last_err = exc
+    if not imported and last_err:
+        # leave empty DB; UI can prompt via Settings
+        pass
     return store

@@ -30,11 +30,15 @@ if (-not $SourceExe -or -not (Test-Path $SourceExe)) {
 
 $InstallDir = Join-Path $env:LOCALAPPDATA "Cthulu"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+
+# Update app binary only — never wipe warehouse.db.enc / attachments / salt
 Copy-Item -Force $SourceExe (Join-Path $InstallDir "SynergyWarehouse.exe")
 
 $SeedSrc = Join-Path $Root "For qais.xlsx"
-if (Test-Path $SeedSrc) {
-    Copy-Item -Force $SeedSrc (Join-Path $InstallDir "For qais.xlsx")
+$SeedDst = Join-Path $InstallDir "For qais.xlsx"
+# First install only: do not replace an existing seed or vault on upgrades
+if ((Test-Path $SeedSrc) -and -not (Test-Path $SeedDst)) {
+    Copy-Item $SeedSrc $SeedDst
 }
 
 $Wsh = New-Object -ComObject WScript.Shell
@@ -55,9 +59,9 @@ if (-not $NoDesktop) {
 }
 
 Write-Host ""
-Write-Host "Installed Synergy Warehouse to:" -ForegroundColor Green
+Write-Host "Installed / updated Synergy Warehouse to:" -ForegroundColor Green
 Write-Host "  $InstallDir"
-Write-Host "Encrypted database will live at:"
+Write-Host "App binary was updated; existing vault data was left in place:"
 Write-Host "  $env:LOCALAPPDATA\Cthulu\warehouse.db.enc"
 Write-Host ""
 Write-Host "Launching..."
