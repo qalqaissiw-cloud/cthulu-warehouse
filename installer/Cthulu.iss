@@ -66,7 +66,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: no
 [Code]
 function InitializeSetup(): Boolean;
 begin
-  { Same AppId = in-place upgrade. Vault is outside {app} and is not modified. }
+  // Same AppId = in-place upgrade. Vault stays in LocalAppData and is not modified.
   Result := True;
 end;
 
