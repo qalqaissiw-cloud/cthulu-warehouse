@@ -34,6 +34,10 @@ python build.py --brand cthulu
 
 Output: `dist\Cthulu.exe` and `dist\installer\Cthulu-Setup-1.5.0.exe`.
 
+## Logo
+
+App mark is the **Elder Sign** from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Elder_Sign.svg) (free cultural work), tinted to the Cthulu green. See `assets/ATTRIBUTION.txt`.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
