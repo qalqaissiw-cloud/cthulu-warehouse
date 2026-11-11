@@ -50,7 +50,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Files]
 ; App binary — replace on upgrade; never place data files here for the vault
-Source: "..\dist\SynergyWarehouse.exe"; DestDir: "{app}"; Flags: ignoreversion replacesameversion
+Source: "..\dist\SynergyWarehouse.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; First-run seed only if the install folder does not already have one (never overwrite)
 Source: "..\For qais.xlsx"; DestDir: "{app}"; Flags: onlyifdoesntexist skipifsourcedoesntexist
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
