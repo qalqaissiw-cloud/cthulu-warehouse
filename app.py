@@ -24,6 +24,7 @@ from db_store import (
     Item,
     MovementRecord,
     MovementResult,
+    TrendForecast,
     WarehouseStore,
     data_dir,
     default_db_path,
@@ -273,6 +274,7 @@ NAV_ITEMS = (
     ("Out", "↑"),
     ("Inventory", "☰"),
     ("Reports", "▥"),
+    ("Trends", "↗"),
     ("Audit", "◷"),
     ("Invoices", "▤"),
     ("Settings", "⚙"),
@@ -432,7 +434,13 @@ class SynergyApp(tk.Tk):
         self.audit_filter = tk.StringVar(value="")
         self.invoice_filter = tk.StringVar(value="")
         self.invoice_detail_var = tk.StringVar(value="Select an invoice to see details.")
+        self.trend_filter = tk.StringVar(value="")
+        self.trend_status_var = tk.StringVar(value="")
+        self.trend_basis_var = tk.StringVar(value="")
+        self.dash_trend_var = tk.StringVar(value="Trends · loading…")
         self.sidebar_search = tk.StringVar(value="")
+        self._trend_cache: TrendForecast | None = None
+        self._trend_sku_rows = []
         self.report_date = tk.StringVar(value=date.today().isoformat())
         self.report_summary_var = tk.StringVar(value="")
         self.page_title = tk.StringVar(value="Inventory")
@@ -1181,6 +1189,7 @@ class SynergyApp(tk.Tk):
         self._pages["Out"] = self._build_move_page(self.content_host, "Out")
         self._pages["Inventory"] = self._build_inventory(self.content_host)
         self._pages["Reports"] = self._build_reports(self.content_host)
+        self._pages["Trends"] = self._build_trends(self.content_host)
         self._pages["Audit"] = self._build_audit(self.content_host)
         self._pages["Invoices"] = self._build_invoices(self.content_host)
         self._pages["Settings"] = self._build_settings(self.content_host)
@@ -1947,6 +1956,30 @@ class SynergyApp(tk.Tk):
         for c in range(4):
             self.dash_cards.columnconfigure(c, weight=1, uniform="dash")
 
+        # Next-month trend summary
+        trend_card, trend_i = self._card(body)
+        trend_card.pack(fill=tk.X, pady=(0, 10), padx=2)
+        trend_head = tk.Frame(trend_i, bg=C["surface"])
+        trend_head.pack(fill=tk.X)
+        tk.Label(
+            trend_head,
+            text="Next month outlook",
+            font=(self.font_ui, 12, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(side=tk.LEFT)
+        self._text_action(trend_head, "Open Trends", lambda: self._set_mode("Trends"))
+        tk.Label(
+            trend_i,
+            textvariable=self.dash_trend_var,
+            font=(self.font_ui, 11),
+            fg=C["ink"],
+            bg=C["surface"],
+            wraplength=900,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(8, 0))
+
         # Period + movement totals — title, one filter bar, then KPIs
         period_card, period_i = self._card(body)
         period_card.pack(fill=tk.X, pady=(0, 10), padx=2)
@@ -2689,6 +2722,190 @@ class SynergyApp(tk.Tk):
         self.report_tree.tag_configure("out", foreground=C["err"])
         return page
 
+    def _build_trends(self, parent: tk.Misc) -> tk.Frame:
+        page = tk.Frame(parent, bg=C["bg"])
+
+        top, top_i = self._card(page)
+        top.pack(fill=tk.X, pady=(0, 10))
+        head = self._section_head(top_i, "Next month outlook", status_var=self.trend_status_var)
+        self._text_action(head, "Export Excel…", self._export_trends)
+        self._text_action(head, "Refresh", self._reload_trends)
+        tk.Label(
+            top_i,
+            textvariable=self.trend_basis_var,
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["surface"],
+            anchor="w",
+        ).pack(fill=tk.X, pady=(8, 0))
+
+        kpi_row = tk.Frame(top_i, bg=C["surface"])
+        kpi_row.pack(fill=tk.X, pady=(12, 0))
+        self._trend_kpi_vars = {
+            "in": tk.StringVar(value="—"),
+            "out": tk.StringVar(value="—"),
+            "net": tk.StringVar(value="—"),
+        }
+        for i, (label, key, color) in enumerate(
+            (
+                ("Predicted IN", "in", C["ok"]),
+                ("Predicted OUT", "out", C["err"]),
+                ("Predicted net", "net", C["ink"]),
+            )
+        ):
+            cell = tk.Frame(kpi_row, bg=C["bg"], padx=12, pady=10)
+            cell.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0 if i == 0 else 8, 0))
+            tk.Label(cell, text=label, font=(self.font_ui, 9), fg=C["muted"], bg=C["bg"]).pack(
+                anchor="w"
+            )
+            tk.Label(
+                cell,
+                textvariable=self._trend_kpi_vars[key],
+                font=(self.font_display, 22, "bold"),
+                fg=color,
+                bg=C["bg"],
+            ).pack(anchor="w", pady=(4, 0))
+
+        self.trend_message_var = tk.StringVar(value="")
+        tk.Label(
+            top_i,
+            textvariable=self.trend_message_var,
+            font=(self.font_ui, 11),
+            fg=C["workshop"],
+            bg=C["surface"],
+            wraplength=900,
+            justify="left",
+            anchor="w",
+        ).pack(fill=tk.X, pady=(10, 0))
+
+        hist_card, hist_i = self._card(page)
+        hist_card.pack(fill=tk.X, pady=(0, 10))
+        self._section_head(hist_i, "Monthly history")
+        hcols = ("month", "in_qty", "out_qty", "net", "in_events", "out_events", "in_bar", "out_bar")
+        hist_wrap = tk.Frame(hist_i, bg=C["surface"])
+        self.trend_hist_tree = ttk.Treeview(
+            hist_wrap,
+            columns=hcols,
+            show="headings",
+            style="Inventory.Treeview",
+            selectmode="browse",
+            height=6,
+        )
+        hwidths = {
+            "month": 90,
+            "in_qty": 70,
+            "out_qty": 70,
+            "net": 70,
+            "in_events": 80,
+            "out_events": 90,
+            "in_bar": 140,
+            "out_bar": 140,
+        }
+        htitles = {
+            "month": "Month",
+            "in_qty": "IN",
+            "out_qty": "OUT",
+            "net": "Net",
+            "in_events": "IN events",
+            "out_events": "OUT events",
+            "in_bar": "IN trend",
+            "out_bar": "OUT trend",
+        }
+        for key in hcols:
+            self.trend_hist_tree.heading(key, text=htitles[key], anchor="w")
+            self.trend_hist_tree.column(
+                key, width=hwidths[key], minwidth=40, anchor="w", stretch=True
+            )
+        self._wire_tree_scroll(hist_wrap, self.trend_hist_tree, horizontal=True).pack(
+            fill=tk.X, expand=True, pady=(10, 0)
+        )
+        self.trend_hist_tree.tag_configure("odd", background=C["surface"])
+        self.trend_hist_tree.tag_configure("even", background=C["row_alt"])
+
+        sku_card, sku_i = self._card(page)
+        sku_card.pack(fill=tk.BOTH, expand=True)
+        self.trend_sku_count_var = tk.StringVar(value="")
+        self._section_head(sku_i, "SKU outlook", status_var=self.trend_sku_count_var)
+        strip = self._filter_strip(sku_i)
+        search_col = tk.Frame(strip, bg=C["bg"])
+        search_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            search_col, text="Search", font=(self.font_ui, 8), fg=C["muted"], bg=C["bg"]
+        ).pack(anchor="w")
+        self.trend_filter_entry = tk.Entry(
+            search_col,
+            textvariable=self.trend_filter,
+            font=(self.font_ui, 11),
+            bg=C["surface"],
+            fg=C["ink"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=C["line"],
+            highlightcolor=C["blue"],
+            insertbackground=C["blue"],
+        )
+        self.trend_filter_entry.pack(fill=tk.X, pady=(4, 0), ipady=6)
+        tk.Label(
+            search_col,
+            text="SKU, description, or risk (high / watch / ok)",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["bg"],
+        ).pack(anchor="w", pady=(4, 0))
+
+        scols = (
+            "sys_sku",
+            "sku",
+            "description",
+            "on_hand",
+            "avg_out",
+            "pred_out",
+            "cover",
+            "risk",
+        )
+        sku_wrap = tk.Frame(sku_i, bg=C["surface"])
+        self.trend_sku_tree = ttk.Treeview(
+            sku_wrap,
+            columns=scols,
+            show="headings",
+            style="Inventory.Treeview",
+            selectmode="browse",
+        )
+        swidths = {
+            "sys_sku": 70,
+            "sku": 110,
+            "description": 220,
+            "on_hand": 70,
+            "avg_out": 90,
+            "pred_out": 100,
+            "cover": 80,
+            "risk": 70,
+        }
+        stitles = {
+            "sys_sku": "Sys SKU",
+            "sku": "SKU",
+            "description": "Description",
+            "on_hand": "On hand",
+            "avg_out": "Avg OUT/mo",
+            "pred_out": "Pred OUT",
+            "cover": "Months cover",
+            "risk": "Risk",
+        }
+        for key in scols:
+            self.trend_sku_tree.heading(key, text=stitles[key], anchor="w")
+            self.trend_sku_tree.column(
+                key, width=swidths[key], minwidth=40, anchor="w", stretch=True
+            )
+        self._wire_tree_scroll(sku_wrap, self.trend_sku_tree, horizontal=True).pack(
+            fill=tk.BOTH, expand=True, pady=(12, 0)
+        )
+        self.trend_sku_tree.tag_configure("odd", background=C["surface"])
+        self.trend_sku_tree.tag_configure("even", background=C["row_alt"])
+        self.trend_sku_tree.tag_configure("high", foreground=C["err"])
+        self.trend_sku_tree.tag_configure("watch", foreground=C["workshop"])
+        self.trend_sku_tree.tag_configure("ok", foreground=C["ok"])
+        return page
+
     def _build_audit(self, parent: tk.Misc) -> tk.Frame:
         page = tk.Frame(parent, bg=C["bg"])
         card, inner = self._card(page)
@@ -3006,6 +3223,7 @@ class SynergyApp(tk.Tk):
         self.table_filter.trace_add("write", lambda *_: self._apply_table_filter())
         self.audit_filter.trace_add("write", lambda *_: self._apply_audit_filter())
         self.invoice_filter.trace_add("write", lambda *_: self._apply_invoice_filter())
+        self.trend_filter.trace_add("write", lambda *_: self._apply_trend_sku_filter())
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.bind("<Escape>", self._on_escape)
         self.bind("<Control-1>", lambda _e: self._set_mode("Dashboard"))
@@ -3013,9 +3231,10 @@ class SynergyApp(tk.Tk):
         self.bind("<Control-3>", lambda _e: self._set_mode("Out"))
         self.bind("<Control-4>", lambda _e: self._set_mode("Inventory"))
         self.bind("<Control-5>", lambda _e: self._set_mode("Reports"))
-        self.bind("<Control-6>", lambda _e: self._set_mode("Audit"))
-        self.bind("<Control-7>", lambda _e: self._set_mode("Invoices"))
-        self.bind("<Control-8>", lambda _e: self._set_mode("Settings"))
+        self.bind("<Control-6>", lambda _e: self._set_mode("Trends"))
+        self.bind("<Control-7>", lambda _e: self._set_mode("Audit"))
+        self.bind("<Control-8>", lambda _e: self._set_mode("Invoices"))
+        self.bind("<Control-9>", lambda _e: self._set_mode("Settings"))
         self.bind("<FocusIn>", lambda _e: self.after(40, self._refocus_if_needed))
 
     def _set_mode(self, value: str) -> None:
@@ -3032,6 +3251,7 @@ class SynergyApp(tk.Tk):
             "Out": "Remove stock · Sys SKU → qty → reason",
             "Inventory": "Browse SKUs, locations, and item history",
             "Reports": "Daily movement totals and Excel export",
+            "Trends": "Next-month outlook from recent movement history",
             "Audit": "Full movement log across the vault",
             "Invoices": "Supplier invoices, attachments, and Excel import",
             "Settings": "Vault path, seed sync, and product info",
@@ -3065,6 +3285,8 @@ class SynergyApp(tk.Tk):
                     if not self.report_date.get().strip():
                         self.report_date.set(date.today().isoformat())
                     self._reload_reports()
+                elif value == "Trends":
+                    self._reload_trends()
                 elif value == "Audit":
                     self.audit_filter.set("")
                     self._reload_audit()
@@ -3090,7 +3312,7 @@ class SynergyApp(tk.Tk):
 
     def _sync_scan_bar(self, mode: str | None = None) -> None:
         mode = mode or self.mode.get()
-        if mode in ("Inventory", "Reports", "Invoices"):
+        if mode in ("Inventory", "Reports", "Trends", "Invoices"):
             self.scan_bar.pack_forget()
             return
         if not self.scan_bar.winfo_ismapped():
@@ -3546,6 +3768,7 @@ class SynergyApp(tk.Tk):
                 tk.END,
                 values=(m.timestamp, m.sys_sku, m.sku, m.direction, m.reason, m.qty, loc),
             )
+        self._refresh_dash_trend_summary()
         alert_bit = (
             f" · alerts {len(ov.stock_alerts)}"
             if ov.stock_alerts
@@ -3659,6 +3882,178 @@ class SynergyApp(tk.Tk):
             self.tree.focus(item.sys_sku)
         self._selected_sys_sku = item.sys_sku
         self._show_detail_item(item)
+
+    # --- Trends ---
+    def _bar_cells(self, value: int, peak: int, *, width: int = 12) -> str:
+        if peak <= 0 or value <= 0:
+            return ""
+        filled = max(1, int(round((value / peak) * width)))
+        return "█" * filled
+
+    def _refresh_dash_trend_summary(self) -> None:
+        if not self.store:
+            self.dash_trend_var.set("Trends · warehouse not open")
+            return
+        try:
+            forecast = self.store.trend_forecast()
+        except InventoryError as exc:
+            self.dash_trend_var.set(f"Trends · {exc}")
+            return
+        if not forecast.ready:
+            self.dash_trend_var.set(
+                "Trends · need 2 full months of movement history before a next-month forecast unlocks."
+            )
+            return
+        months = ", ".join(forecast.months_used) if forecast.months_used else "—"
+        self.dash_trend_var.set(
+            f"Next month · IN ~{forecast.pred_in:g} · OUT ~{forecast.pred_out:g} · "
+            f"Net ~{forecast.pred_net:g}  ·  based on {months}"
+        )
+
+    def _reload_trends(self) -> None:
+        if not hasattr(self, "trend_hist_tree"):
+            return
+        if not self.store:
+            self._trend_cache = None
+            self._trend_sku_rows = []
+            self.trend_status_var.set("Warehouse not open")
+            self.trend_basis_var.set("")
+            self.trend_message_var.set("")
+            for key in self._trend_kpi_vars:
+                self._trend_kpi_vars[key].set("—")
+            self.trend_hist_tree.delete(*self.trend_hist_tree.get_children())
+            self.trend_sku_tree.delete(*self.trend_sku_tree.get_children())
+            return
+        try:
+            forecast = self.store.trend_forecast()
+        except InventoryError as exc:
+            self.status_var.set(f"Trends failed · {exc}")
+            play_error_sound(self)
+            return
+        self._trend_cache = forecast
+        self._trend_sku_rows = list(forecast.sku_rows)
+
+        if forecast.ready:
+            self.trend_status_var.set("Forecast ready")
+            self.trend_basis_var.set(
+                "Based on complete months: " + (", ".join(forecast.months_used) or "—")
+            )
+            self.trend_message_var.set("")
+            self._trend_kpi_vars["in"].set(f"{forecast.pred_in:g}")
+            self._trend_kpi_vars["out"].set(f"{forecast.pred_out:g}")
+            net = forecast.pred_net
+            self._trend_kpi_vars["net"].set(f"{net:+g}" if net else "0")
+        else:
+            self.trend_status_var.set("Not enough history")
+            self.trend_basis_var.set(
+                "Average of up to the last 3 complete months (needs ≥ 2)."
+            )
+            self.trend_message_var.set(forecast.message)
+            self._trend_kpi_vars["in"].set("—")
+            self._trend_kpi_vars["out"].set("—")
+            self._trend_kpi_vars["net"].set("—")
+
+        self.trend_hist_tree.delete(*self.trend_hist_tree.get_children())
+        peak_in = max((m.in_qty for m in forecast.history), default=0)
+        peak_out = max((m.out_qty for m in forecast.history), default=0)
+        for idx, month in enumerate(forecast.history):
+            parity = "even" if idx % 2 else "odd"
+            self.trend_hist_tree.insert(
+                "",
+                tk.END,
+                values=(
+                    month.month,
+                    month.in_qty,
+                    month.out_qty,
+                    month.net,
+                    month.in_count,
+                    month.out_count,
+                    self._bar_cells(month.in_qty, peak_in),
+                    self._bar_cells(month.out_qty, peak_out),
+                ),
+                tags=(parity,),
+            )
+        if not forecast.history:
+            self.trend_hist_tree.insert(
+                "",
+                tk.END,
+                values=("No monthly history yet", "", "", "", "", "", "", ""),
+            )
+
+        self._apply_trend_sku_filter()
+        self._refresh_dash_trend_summary()
+        if forecast.ready:
+            self.status_var.set(
+                f"Trends · next month IN ~{forecast.pred_in:g} / OUT ~{forecast.pred_out:g}"
+            )
+        else:
+            self.status_var.set("Trends · waiting for 2 full months of history")
+
+    def _apply_trend_sku_filter(self) -> None:
+        if not hasattr(self, "trend_sku_tree"):
+            return
+        query = self.trend_filter.get().strip().lower()
+        self.trend_sku_tree.delete(*self.trend_sku_tree.get_children())
+        rows = self._trend_sku_rows
+        if query:
+            rows = [
+                r
+                for r in rows
+                if query in r.sys_sku.lower()
+                or query in r.sku.lower()
+                or query in r.description.lower()
+                or query in r.risk.lower()
+            ]
+        for idx, row in enumerate(rows):
+            parity = "even" if idx % 2 else "odd"
+            cover = f"{row.months_cover:g}" if row.months_cover is not None else "—"
+            self.trend_sku_tree.insert(
+                "",
+                tk.END,
+                iid=row.sys_sku,
+                values=(
+                    row.sys_sku,
+                    row.sku,
+                    row.description,
+                    row.on_hand,
+                    f"{row.avg_monthly_out:g}",
+                    f"{row.pred_out_next_month:g}",
+                    cover,
+                    row.risk.upper(),
+                ),
+                tags=(parity, row.risk),
+            )
+        total = len(self._trend_sku_rows)
+        shown = len(rows)
+        if not self._trend_cache or not self._trend_cache.ready:
+            self.trend_sku_count_var.set("Forecast locked until history is ready")
+        elif total == 0:
+            self.trend_sku_count_var.set("No OUT history on SKUs in the forecast window")
+        elif shown == total:
+            self.trend_sku_count_var.set(f"{total} SKU(s)")
+        else:
+            self.trend_sku_count_var.set(f"Showing {shown} of {total}")
+
+    def _export_trends(self) -> None:
+        if not self.store:
+            return
+        stamp = datetime.now().strftime("%Y-%m")
+        path = filedialog.asksaveasfilename(
+            title=f"{APP_TITLE} — export trends",
+            defaultextension=".xlsx",
+            filetypes=[("Excel workbooks", "*.xlsx"), ("All files", "*.*")],
+            initialfile=f"Synergy-trends-{stamp}.xlsx",
+            initialdir=str(Path.home() / "Downloads"),
+            parent=self,
+        )
+        if not path:
+            return
+        try:
+            out = self.store.export_trend_forecast(Path(path))
+            self.status_var.set(f"Trends exported · {out.name}")
+            messagebox.showinfo(APP_TITLE, f"Trends saved:\n{out}", parent=self)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Export failed:\n{exc}", parent=self)
 
     # --- Reports ---
     def _parse_report_date(self) -> str:

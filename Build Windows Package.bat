@@ -91,7 +91,7 @@ echo ============================================
 echo  EXE:       dist\SynergyWarehouse.exe
 echo  Folder:    dist\windows-release\
 echo  ZIP:       dist\SynergyWarehouse-Windows.zip
-echo  Installer: dist\installer\SynergyWarehouse-Setup-1.3.0.exe  ^(if Inno Setup installed^)
+echo  Installer: dist\installer\SynergyWarehouse-Setup-1.4.0.exe  ^(if Inno Setup installed^)
 echo.
 echo  On the test PC: run the Setup.exe OR
 echo  powershell -ExecutionPolicy Bypass -File Install-Portable.ps1

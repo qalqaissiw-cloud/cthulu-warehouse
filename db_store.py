@@ -12,7 +12,7 @@ import sys
 import tempfile
 from copy import copy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -161,6 +161,53 @@ class DailySummary:
     in_count: int
     out_count: int
     by_reason: dict[str, int]
+
+
+@dataclass
+class MonthTotals:
+    month: str  # YYYY-MM
+    in_qty: int
+    out_qty: int
+    in_count: int
+    out_count: int
+
+    @property
+    def net(self) -> int:
+        return self.in_qty - self.out_qty
+
+
+@dataclass
+class SkuTrendRow:
+    sys_sku: str
+    sku: str
+    description: str
+    on_hand: int
+    avg_monthly_out: float
+    pred_out_next_month: float
+    months_cover: float | None
+    risk: str  # "high" | "watch" | "ok"
+
+
+@dataclass
+class TrendForecast:
+    ready: bool
+    message: str
+    months_used: list[str]
+    pred_in: float
+    pred_out: float
+    pred_net: float
+    history: list[MonthTotals]
+    sku_rows: list[SkuTrendRow]
+
+
+def _prev_month_key(year: int, month: int) -> tuple[int, int]:
+    if month == 1:
+        return year - 1, 12
+    return year, month - 1
+
+
+def _month_key(d: date) -> str:
+    return f"{d.year:04d}-{d.month:02d}"
 
 
 def is_location_code(code: str) -> bool:
@@ -767,6 +814,227 @@ class WarehouseStore:
             out_count=out_count,
             by_reason=by_reason,
         )
+
+    def monthly_movement_totals(self, *, limit_months: int = 12) -> list[MonthTotals]:
+        """Aggregate IN/OUT by calendar month (YYYY-MM), newest first."""
+        assert self._conn is not None
+        limit_months = max(1, min(int(limit_months), 36))
+        rows = self._conn.execute(
+            "SELECT substr(timestamp, 1, 7) AS month, "
+            "COALESCE(SUM(CASE WHEN upper(direction)='IN' THEN qty ELSE 0 END), 0) AS in_qty, "
+            "COALESCE(SUM(CASE WHEN upper(direction)='OUT' THEN qty ELSE 0 END), 0) AS out_qty, "
+            "COALESCE(SUM(CASE WHEN upper(direction)='IN' THEN 1 ELSE 0 END), 0) AS in_count, "
+            "COALESCE(SUM(CASE WHEN upper(direction)='OUT' THEN 1 ELSE 0 END), 0) AS out_count "
+            "FROM movements "
+            "WHERE timestamp IS NOT NULL AND length(timestamp) >= 7 "
+            "GROUP BY substr(timestamp, 1, 7) "
+            "ORDER BY month DESC "
+            "LIMIT ?",
+            (limit_months,),
+        ).fetchall()
+        return [
+            MonthTotals(
+                month=str(r["month"]),
+                in_qty=int(r["in_qty"]),
+                out_qty=int(r["out_qty"]),
+                in_count=int(r["in_count"]),
+                out_count=int(r["out_count"]),
+            )
+            for r in rows
+        ]
+
+    def sku_monthly_out(self, months: list[str]) -> dict[str, list[int]]:
+        """OUT qty per sys_sku aligned to the given month keys (same order)."""
+        assert self._conn is not None
+        if not months:
+            return {}
+        placeholders = ",".join("?" for _ in months)
+        rows = self._conn.execute(
+            "SELECT sys_sku, substr(timestamp, 1, 7) AS month, "
+            "COALESCE(SUM(qty), 0) AS out_qty "
+            "FROM movements "
+            "WHERE upper(direction)='OUT' "
+            f"AND substr(timestamp, 1, 7) IN ({placeholders}) "
+            "GROUP BY sys_sku, substr(timestamp, 1, 7)",
+            tuple(months),
+        ).fetchall()
+        by_sku: dict[str, dict[str, int]] = {}
+        for r in rows:
+            sys_sku = str(r["sys_sku"])
+            by_sku.setdefault(sys_sku, {})[str(r["month"])] = int(r["out_qty"])
+        out: dict[str, list[int]] = {}
+        for sys_sku, month_map in by_sku.items():
+            out[sys_sku] = [int(month_map.get(m, 0)) for m in months]
+        return out
+
+    def trend_forecast(self) -> TrendForecast:
+        """Next-month outlook from the last 2–3 complete calendar months."""
+        assert self._conn is not None
+        today = date.today()
+        current_key = _month_key(today)
+
+        # Build complete-month keys ending at previous month (exclude partial current)
+        keys: list[str] = []
+        y, m = _prev_month_key(today.year, today.month)
+        for _ in range(12):
+            keys.append(f"{y:04d}-{m:02d}")
+            y, m = _prev_month_key(y, m)
+
+        all_monthly = {
+            t.month: t for t in self.monthly_movement_totals(limit_months=18)
+        }
+        # Complete months that actually have movement activity
+        active_complete = [
+            all_monthly[k]
+            for k in keys
+            if k in all_monthly and (all_monthly[k].in_qty + all_monthly[k].out_qty) > 0
+        ]
+
+        history = [
+            all_monthly[k]
+            for k in keys[:6]
+            if k in all_monthly
+        ]
+        # Present oldest→newest for charts
+        history = list(reversed(history))
+
+        if len(active_complete) < 2:
+            return TrendForecast(
+                ready=False,
+                message=(
+                    "Not enough history yet — need at least 2 full months of "
+                    "In/Out movements before a next-month forecast unlocks."
+                ),
+                months_used=[],
+                pred_in=0.0,
+                pred_out=0.0,
+                pred_net=0.0,
+                history=history,
+                sku_rows=[],
+            )
+
+        window = active_complete[:3]  # newest-first from keys walk
+        months_used = [t.month for t in window]
+        n = float(len(window))
+        pred_in = sum(t.in_qty for t in window) / n
+        pred_out = sum(t.out_qty for t in window) / n
+        pred_net = pred_in - pred_out
+
+        # SKU outlook on the same month window (chronological for averages)
+        months_chrono = list(reversed(months_used))
+        out_by_sku = self.sku_monthly_out(months_chrono)
+        items = {i.sys_sku: i for i in self.list_all()}
+        sku_rows: list[SkuTrendRow] = []
+        for sys_sku, series in out_by_sku.items():
+            avg_out = sum(series) / float(len(months_chrono))
+            if avg_out <= 0:
+                continue
+            item = items.get(sys_sku)
+            if item is None:
+                continue
+            cover = item.qty_on_hand / avg_out if avg_out > 0 else None
+            if cover is None:
+                risk = "ok"
+            elif cover < 1:
+                risk = "high"
+            elif cover < 2:
+                risk = "watch"
+            else:
+                risk = "ok"
+            sku_rows.append(
+                SkuTrendRow(
+                    sys_sku=item.sys_sku,
+                    sku=item.sku,
+                    description=item.description,
+                    on_hand=item.qty_on_hand,
+                    avg_monthly_out=round(avg_out, 1),
+                    pred_out_next_month=round(avg_out, 1),
+                    months_cover=round(cover, 1) if cover is not None else None,
+                    risk=risk,
+                )
+            )
+
+        risk_rank = {"high": 0, "watch": 1, "ok": 2}
+        sku_rows.sort(
+            key=lambda r: (risk_rank.get(r.risk, 9), -r.avg_monthly_out, r.sku.lower())
+        )
+        sku_rows = sku_rows[:50]
+
+        return TrendForecast(
+            ready=True,
+            message="",
+            months_used=list(reversed(months_used)),  # oldest→newest for display
+            pred_in=round(pred_in, 1),
+            pred_out=round(pred_out, 1),
+            pred_net=round(pred_net, 1),
+            history=history,
+            sku_rows=sku_rows,
+        )
+
+    def export_trend_forecast(self, path: Path) -> Path:
+        """Write Outlook + Monthly History + SKU Forecast workbook."""
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+
+        path = Path(path)
+        forecast = self.trend_forecast()
+        wb = Workbook()
+
+        wo = wb.active
+        wo.title = "Outlook"
+        wo.append(["Synergy Auto Warehouse Inv System — trend outlook"])
+        wo["A1"].font = Font(bold=True, size=14)
+        wo.append(["Ready", "Yes" if forecast.ready else "No"])
+        wo.append(["Months used", ", ".join(forecast.months_used) or "—"])
+        if forecast.message:
+            wo.append(["Note", forecast.message])
+        wo.append([])
+        wo.append(["Metric", "Predicted next month"])
+        wo["A6"].font = Font(bold=True)
+        wo["B6"].font = Font(bold=True)
+        wo.append(["IN quantity", forecast.pred_in])
+        wo.append(["OUT quantity", forecast.pred_out])
+        wo.append(["Net (IN − OUT)", forecast.pred_net])
+
+        wh = wb.create_sheet("Monthly History")
+        wh.append(["Month", "IN qty", "OUT qty", "Net", "IN events", "OUT events"])
+        for cell in wh[1]:
+            cell.font = Font(bold=True)
+        for m in forecast.history:
+            wh.append([m.month, m.in_qty, m.out_qty, m.net, m.in_count, m.out_count])
+
+        ws = wb.create_sheet("SKU Forecast")
+        ws.append(
+            [
+                "Sys SKU",
+                "SKU",
+                "Description",
+                "On hand",
+                "Avg OUT / month",
+                "Predicted OUT next month",
+                "Months cover",
+                "Risk",
+            ]
+        )
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        for row in forecast.sku_rows:
+            ws.append(
+                [
+                    row.sys_sku,
+                    row.sku,
+                    row.description,
+                    row.on_hand,
+                    row.avg_monthly_out,
+                    row.pred_out_next_month,
+                    row.months_cover if row.months_cover is not None else "",
+                    row.risk.upper(),
+                ]
+            )
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(path)
+        return path
 
     def export_daily_report(self, path: Path, day: str) -> Path:
         """Write an Excel report: summary + that day's movements + low-stock snapshot."""
