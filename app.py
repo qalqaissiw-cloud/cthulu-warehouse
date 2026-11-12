@@ -557,19 +557,55 @@ class SynergyApp(tk.Tk):
             foreground=C["ink"],
             rowheight=48,
             borderwidth=0,
+            relief="flat",
             font=(tree_font, 11),
         )
+        try:
+            style.configure("Inventory.Treeview", columnseparatorwidth=1)
+            style.configure("Inventory.Treeview.Separator", background=C["line_strong"])
+        except tk.TclError:
+            pass
         style.configure(
             "Inventory.Treeview.Heading",
             background=C["bg"],
             foreground=C["muted"],
             relief="flat",
+            borderwidth=0,
             font=(self.font_ui, 9, "bold"),
+        )
+        # Flat header chrome — no cell-like borders on headings
+        style.layout(
+            "Inventory.Treeview.Heading",
+            [
+                (
+                    "Treeheading.cell",
+                    {
+                        "sticky": "nswe",
+                        "children": [
+                            (
+                                "Treeheading.padding",
+                                {
+                                    "sticky": "nswe",
+                                    "children": [
+                                        ("Treeheading.image", {"side": "right", "sticky": ""}),
+                                        ("Treeheading.text", {"sticky": "we"}),
+                                    ],
+                                },
+                            )
+                        ],
+                    },
+                )
+            ],
         )
         style.map(
             "Inventory.Treeview",
             background=[("selected", C["blue_soft"])],
             foreground=[("selected", C["ink"])],
+        )
+        style.map(
+            "Inventory.Treeview.Heading",
+            relief=[("active", "flat"), ("!active", "flat")],
+            background=[("active", C["surface_2"]), ("!active", C["bg"])],
         )
         # Arrow-free ttk fallback (used only if ModernScrollbar isn't wired)
         style.layout(
@@ -1033,18 +1069,135 @@ class SynergyApp(tk.Tk):
             trough=trough or C["bg"],
         )
 
+    def _enable_tree_cell_borders(self, tree: ttk.Treeview) -> None:
+        """Borders between data cells only — not on headers.
+
+        Vertical lines use Tk 9 column separators; horizontal rules are 1px
+        frames placed on visible row edges and redrawn on scroll/data change.
+        """
+        cols = list(tree.cget("columns") or ())
+        for i, col in enumerate(cols):
+            try:
+                tree.heading(col, anchor="center")
+            except tk.TclError:
+                pass
+            try:
+                tree.column(col, anchor="center", separator=(i < len(cols) - 1))
+            except tk.TclError:
+                try:
+                    tree.column(col, anchor="center")
+                except tk.TclError:
+                    pass
+                break  # older Tk without -separator
+
+        rules: list[tk.Frame] = []
+        pending: dict[str, str | None] = {"job": None}
+
+        def redraw(_event: object | None = None) -> None:
+            pending["job"] = None
+            for w in rules:
+                try:
+                    w.destroy()
+                except tk.TclError:
+                    pass
+            rules.clear()
+            try:
+                if not tree.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            try:
+                children = tree.get_children()
+            except tk.TclError:
+                return
+            for item in children:
+                try:
+                    bbox = tree.bbox(item)
+                except tk.TclError:
+                    bbox = None
+                if not bbox:
+                    continue
+                _x, y, _w, h = bbox
+                line = tk.Frame(
+                    tree,
+                    bg=C["line_strong"],
+                    height=1,
+                    borderwidth=0,
+                    highlightthickness=0,
+                    takefocus=0,
+                )
+                line.place(x=0, y=y + h - 1, relwidth=1.0, height=1)
+                rules.append(line)
+            # Top edge of the first visible data row (under the header)
+            if children:
+                try:
+                    first = tree.bbox(children[0])
+                except tk.TclError:
+                    first = None
+                if first and first[1] > 1:
+                    top = tk.Frame(
+                        tree,
+                        bg=C["line_strong"],
+                        height=1,
+                        borderwidth=0,
+                        highlightthickness=0,
+                        takefocus=0,
+                    )
+                    top.place(x=0, y=first[1] - 1, relwidth=1.0, height=1)
+                    rules.append(top)
+
+        def schedule(_event: object | None = None) -> None:
+            if pending["job"] is not None:
+                try:
+                    tree.after_cancel(pending["job"])
+                except (tk.TclError, ValueError):
+                    pass
+            try:
+                pending["job"] = tree.after_idle(redraw)
+            except tk.TclError:
+                pending["job"] = None
+
+        tree._cell_border_redraw = schedule  # type: ignore[attr-defined]
+        tree.bind("<Configure>", schedule, add="+")
+        tree.bind("<<TreeviewOpen>>", schedule, add="+")
+        tree.bind("<<TreeviewClose>>", schedule, add="+")
+        for name in ("insert", "delete", "detach", "move", "yview", "xview"):
+            orig = getattr(tree, name)
+
+            def _wrapped(*args, _orig=orig, **kwargs):
+                result = _orig(*args, **kwargs)
+                schedule()
+                return result
+
+            setattr(tree, name, _wrapped)
+        schedule()
+
     def _wire_tree_scroll(self, wrap: tk.Frame, tree: ttk.Treeview, *, horizontal: bool = False) -> tk.Frame:
         """Uniform tree + scrollbar chrome. `tree` must already be a child of `wrap`."""
+        wrap.configure(bg=C["surface"], highlightthickness=0, bd=0)
+        self._enable_tree_cell_borders(tree)
+        redraw = getattr(tree, "_cell_border_redraw", None)
+
+        def _yset(*args: float) -> None:
+            yscroll.set(*args)
+            if callable(redraw):
+                redraw()
+
+        def _xset(*args: float) -> None:
+            xscroll.set(*args)
+            if callable(redraw):
+                redraw()
+
         yscroll = self._scrollbar(wrap, orient="vertical", command=tree.yview, trough=C["surface"])
-        tree.configure(yscrollcommand=yscroll.set)
+        tree.configure(yscrollcommand=_yset)
         tree.grid(row=0, column=0, sticky="nsew")
-        yscroll.grid(row=0, column=1, sticky="ns", padx=(4, 0))
+        yscroll.grid(row=0, column=1, sticky="ns")
         if horizontal:
             xscroll = self._scrollbar(
                 wrap, orient="horizontal", command=tree.xview, trough=C["surface"]
             )
-            tree.configure(xscrollcommand=xscroll.set)
-            xscroll.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+            tree.configure(xscrollcommand=_xset)
+            xscroll.grid(row=1, column=0, sticky="ew")
         wrap.rowconfigure(0, weight=1)
         wrap.columnconfigure(0, weight=1)
         self._bind_mousewheel(tree, tree)
