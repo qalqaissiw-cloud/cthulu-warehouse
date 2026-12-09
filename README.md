@@ -1,4 +1,4 @@
-# CTHULU Warehouse
+# CUTHULU Warehouse
 
 Open-source barcode warehouse inventory for the floor PC: **In / Out / Inventory / Audit / Reports / Trends / Invoices**, with an **AES-GCM encrypted** local SQLite vault.
 

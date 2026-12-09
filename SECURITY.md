@@ -1,6 +1,6 @@
 # Security
 
-CTHULU is a **local** desktop app. It is not a hosted SaaS and does not require a cloud account for day-to-day inventory.
+CUTHULU is a **local** desktop app. It is not a hosted SaaS and does not require a cloud account for day-to-day inventory.
 
 ## What we claim (and what we do not)
 

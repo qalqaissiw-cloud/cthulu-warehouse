@@ -18,7 +18,7 @@ from permissions import has_perm, perms_for_role
 MOBILE_DIR = Path(__file__).resolve().parent / "mobile"
 
 _store = None
-_app = FastAPI(title="CTHULU Warehouse LAN", version="1.5.0")
+_app = FastAPI(title="CUTHULU Warehouse LAN", version="1.5.0")
 _app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

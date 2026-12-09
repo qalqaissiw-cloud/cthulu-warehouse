@@ -41,7 +41,7 @@ _SYNERGY_COLORS = {
 }
 
 # Cthulu palette — matches marketing site (white / clear Ubuntu UI)
-_CTHULU_COLORS = {
+_CUTHULU_COLORS = {
     "bg": "#FFFFFF",
     "surface": "#FFFFFF",
     "surface_2": "#F4F6F8",
@@ -114,15 +114,15 @@ PROFILES: dict[str, BrandProfile] = {
     ),
     "cthulu": BrandProfile(
         id="cthulu",
-        app_brand="CTHULU",
-        app_title="CTHULU Warehouse",
-        app_short="CTHULU",
+        app_brand="CUTHULU",
+        app_title="CUTHULU Warehouse",
+        app_short="CUTHULU",
         publisher="Qais Alqaissi",
         exe_name="Cthulu",
         data_dirname_win="Cthulu",
         data_dirname_posix="cthulu",
         setup_app_id="{B2E91F04-8C33-4A7D-9E18-7D4F6A1B0C22}",
-        colors=dict(_CTHULU_COLORS),
+        colors=dict(_CUTHULU_COLORS),
         logo_png=ASSETS / "cthulu-mark.png",
         logo_ico=ASSETS / "cthulu.ico",
         license_note="MIT-licensed open-source warehouse inventory.",
@@ -149,7 +149,7 @@ def _brand_lock_candidates() -> list[Path]:
 
 def resolve_brand_id(argv: list[str] | None = None) -> str:
     """Resolve brand id from env / argv / brand_lock.txt. Default: synergy."""
-    env = (os.environ.get("WAREHOUSE_BRAND") or os.environ.get("CTHULU_BRAND") or "").strip().lower()
+    env = (os.environ.get("WAREHOUSE_BRAND") or os.environ.get("CUTHULU_BRAND") or "").strip().lower()
     if env in PROFILES:
         return env
     if os.environ.get("SYNERGY_BRAND", "").strip() in ("1", "true", "yes", "synergy"):

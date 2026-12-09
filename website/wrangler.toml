@@ -3,5 +3,5 @@ compatibility_date = "2026-12-08"
 pages_build_output_dir = "."
 
 [vars]
-# Static CTHULU marketing site — deploy with:
+# Static CUTHULU marketing site — deploy with:
 #   npx wrangler pages deploy . --project-name=cuthulu --branch=main
