@@ -713,6 +713,10 @@ code {
   min-height: 2.85rem;
   width: 100%;
   text-align: center;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+  padding-inline: 0.85rem;
 }
 
 .panel .dl-tile .btn--solid {
