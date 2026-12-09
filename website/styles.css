@@ -725,11 +725,6 @@ code {
   color: #fff;
 }
 
-.panel .dl-tile .btn--ghost {
-  background: transparent;
-  color: var(--ink);
-  border-color: var(--line);
-}
 
 .verify {
   background: rgba(255, 255, 255, 0.9);
