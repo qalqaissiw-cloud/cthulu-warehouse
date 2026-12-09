@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>CTHULU Docs</title>
-    <meta name="description" content="Documentation for CTHULU warehouse inventory: run from source, security notes, downloads." />
+    <meta name="description" content="Install CTHULU on Windows or Linux, verify downloads, and read vault backup and encryption limits." />
     <link rel="canonical" href="https://cuthulu.site/docs/" />
     <meta name="robots" content="index, follow" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -13,7 +13,7 @@
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=12" />
+    <link rel="stylesheet" href="/styles.css?v=14" />
   </head>
   <body>
     <a class="skip" href="#content">Skip to content</a>
@@ -31,20 +31,26 @@
     </header>
     <main id="content" class="page">
       <h1>Documentation</h1>
-      <p>CTHULU is MIT-licensed open source. Read the code, run it locally, and verify downloads.</p>
-      <h2>Start here</h2>
-      <ul>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse#readme">README — run from source</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY — vault encryption notes</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/CHANGELOG.md">CHANGELOG</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/LICENSE">MIT License</a></li>
-        <li><a href="/downloads/SHA256SUMS.txt">SHA-256 checksums (v1.5.0)</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">GitHub Releases</a></li>
-      </ul>
-      <h2>Linux: run from GitHub (no download)</h2>
-      <p>
-        Skip the Linux tarball. Clone the repo and run from source:
-      </p>
+      <p>CTHULU is MIT-licensed open source. Install it, verify downloads, and understand the local vault.</p>
+
+      <h2>Install walkthrough</h2>
+
+      <h3>Windows</h3>
+      <ol class="walk">
+        <li>Download <code>Cthulu-Setup-1.5.0.exe</code> from the <a href="/#get">site</a> or <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">GitHub Releases</a>.</li>
+        <li>Verify the SHA-256 against <a href="/downloads/SHA256SUMS.txt">SHA256SUMS.txt</a>.</li>
+        <li>Run the installer. SmartScreen may warn on an unsigned build — expected for an independent publisher.</li>
+        <li>Launch CTHULU. You should land on the scan desk.</li>
+      </ol>
+      <img class="walk-shot" src="/assets/app-dashboard.jpg?v=14" alt="CTHULU dashboard after install" width="1400" height="900" loading="lazy" />
+
+      <h3>Linux — tarball</h3>
+      <ol class="walk">
+        <li>Download <code>Cthulu-linux-x86_64.tar.gz</code> and verify SHA-256.</li>
+        <li>Extract and run the included launcher for your build.</li>
+      </ol>
+
+      <h3>Linux — clone from GitHub (no tarball)</h3>
       <pre class="code-block"><code>git clone https://github.com/qalqaissiw-cloud/cthulu-warehouse.git
 cd cthulu-warehouse
 
@@ -58,16 +64,26 @@ python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 python3 app.py --brand cthulu</code></pre>
-      <p>
-        Helper after deps are installed:
-        <code>WAREHOUSE_BRAND=cthulu ./Start\ Scanner\ Inventory.sh</code>
-      </p>
+      <p>Helper: <code>WAREHOUSE_BRAND=cthulu ./Start\ Scanner\ Inventory.sh</code></p>
+      <img class="walk-shot" src="/assets/app-inventory.jpg?v=14" alt="CTHULU inventory list after launch" width="1400" height="900" loading="lazy" />
 
-      <h2>Claims, briefly</h2>
+      <h2>Backup, recovery, encryption limits</h2>
       <ul>
-        <li><strong>No subscription:</strong> free to run under the MIT license.</li>
-        <li><strong>Local vault:</strong> AES-GCM encrypted SQLite on the machine — see SECURITY. This is not an independent audit.</li>
-        <li><strong>Upgrades:</strong> setup replaces the app binary; it does not delete the vault file. Keep backups anyway.</li>
+        <li><strong>Vault paths:</strong> Windows <code>%LOCALAPPDATA%\Cthulu\warehouse.db.enc</code> · Linux <code>~/.local/share/cthulu/warehouse.db.enc</code></li>
+        <li><strong>Backup:</strong> copy the vault file and the <code>attachments/</code> folder.</li>
+        <li><strong>Recovery:</strong> restore those files. Losing machine-bound key context can make a vault unreadable.</li>
+        <li><strong>Encryption:</strong> AES-GCM on disk — inspectable in source, <strong>not</strong> an independent audit. LAN uses a self-signed cert; keep it off the public internet.</li>
+        <li><strong>Upgrades:</strong> setup replaces the app binary, not the vault file — still back up.</li>
+      </ul>
+      <p>Full notes: <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY.md</a></p>
+
+      <h2>More links</h2>
+      <ul>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse#readme">README</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/CHANGELOG.md">CHANGELOG</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/LICENSE">MIT License</a></li>
+        <li><a href="/downloads/SHA256SUMS.txt">SHA-256 checksums (v1.5.0)</a></li>
+        <li><a href="/support/">Support</a></li>
       </ul>
     </main>
     <footer class="foot">
@@ -83,6 +99,6 @@ python3 app.py --brand cthulu</code></pre>
         <p class="foot__note">Independent project by Qais Alqaissi — not a company product.</p>
       </div>
     </footer>
-    <script src="/main.js?v=12" defer></script>
+    <script src="/main.js?v=14" defer></script>
   </body>
 </html>

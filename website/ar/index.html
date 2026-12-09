@@ -80,7 +80,7 @@
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=13" />
+    <link rel="stylesheet" href="/styles.css?v=14" />
     <style id="cthulu-critical">
 /* Cthulu marketing — cinematic full-bleed, monument-inspired */
 
@@ -469,12 +469,22 @@ code {
 
 .lede {
   margin: 0;
-  max-width: 36rem;
+  max-width: 32rem;
   font-family: var(--font-body);
-  font-size: clamp(1.05rem, 2vw, 1.25rem);
+  font-size: clamp(1.02rem, 1.9vw, 1.2rem);
   font-weight: 400;
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--muted);
+}
+
+.tech,
+.meta-line {
+  margin: 0.35rem 0 0;
+  font-family: ui-monospace, "Cascadia Code", Menlo, monospace;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: break-word;
 }
 
 .eyebrow {
@@ -557,8 +567,9 @@ code {
 }
 
 .steps__item h3 {
-  margin: 0 0 0.35rem;
-  font-size: 1.35rem;
+  margin: 0 0 0.45rem;
+  font-size: clamp(1.25rem, 2.2vw, 1.5rem);
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
@@ -566,6 +577,8 @@ code {
   margin: 0;
   color: var(--muted);
   max-width: 28rem;
+  font-size: 0.98rem;
+  line-height: 1.55;
 }
 
 .steps__visual {
@@ -581,9 +594,63 @@ code {
   filter: saturate(0.85) contrast(1.05);
 }
 
-/* —— Product screenshots —— */
-.product {
+/* —— App desk band (post-hero) —— */
+.app-hero {
   background: var(--surface);
+  border-block: 1px solid var(--line);
+  padding: clamp(2rem, 5vw, 3.5rem) 0 clamp(2.5rem, 6vw, 4rem);
+}
+
+.app-hero__inner {
+  width: min(100%, calc(var(--max) + 6rem));
+  margin: 0 auto;
+  padding: 0 var(--pad);
+}
+
+.app-hero__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.app-hero__head .eyebrow {
+  margin: 0;
+}
+
+.app-hero__link {
+  color: var(--blue);
+  font-weight: 700;
+  font-size: 0.95rem;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.app-hero__frame {
+  margin: 0;
+  width: 100%;
+}
+
+.app-hero__frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  box-shadow: 0 28px 70px -32px rgba(18, 21, 26, 0.4);
+}
+
+.app-hero__frame figcaption {
+  margin: 0.85rem 0 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* —— Product / annotated screenshots —— */
+.product {
+  background: #fff;
   border-block: 1px solid var(--line);
   padding: clamp(3rem, 7vw, 5.5rem) 0 clamp(4rem, 8vw, 6rem);
 }
@@ -597,68 +664,224 @@ code {
 
 .product__intro .lede {
   color: var(--muted);
-  max-width: 36rem;
+  max-width: 32rem;
 }
 
-.product__shot {
+.shot {
+  width: min(100%, calc(var(--max) + 4rem));
+  margin: 0 auto clamp(2.75rem, 5vw, 4rem);
+  padding: 0 var(--pad);
+}
+
+.shot:last-child {
+  margin-bottom: 0;
+}
+
+.shot__stage {
+  position: relative;
   margin: 0;
-  width: 100%;
 }
 
-.product__shot img {
+.shot__stage img {
   display: block;
   width: 100%;
   height: auto;
-  border-block: 1px solid var(--line);
-  filter: saturate(0.98) contrast(1.02);
-  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), filter 0.4s ease;
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  box-shadow: 0 22px 56px -28px rgba(18, 21, 26, 0.35);
 }
 
-.product__shot--hero {
-  width: min(100%, calc(var(--max) + 4rem));
-  margin: 0 auto;
-  padding: 0 var(--pad);
-}
-
-.product__shot--hero img {
+.shot-annotate {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: min(14rem, 46%);
+  padding: 0.35rem 0.55rem;
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--line);
   border-radius: 0.25rem;
-  box-shadow: 0 24px 60px -28px rgba(18, 21, 26, 0.35);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+  box-shadow: 0 8px 20px rgba(18, 21, 26, 0.12);
+  pointer-events: none;
 }
 
-.product__shot figcaption {
-  width: min(100%, var(--max));
-  margin: 0.85rem auto 0;
-  padding: 0 var(--pad);
-  font-size: 0.9rem;
+.shot-annotate__n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 0.68rem;
+  flex-shrink: 0;
+}
+
+.shot-annotate--a { top: 8%; left: 4%; }
+.shot-annotate--b { top: 22%; left: 28%; }
+.shot-annotate--c { bottom: 14%; right: 6%; left: auto; }
+.shot-annotate--d { top: 12%; left: 5%; }
+.shot-annotate--e { top: 18%; right: 8%; left: auto; }
+.shot-annotate--f { bottom: 16%; left: 8%; }
+.shot-annotate--g { top: 14%; left: 10%; }
+.shot-annotate--h { bottom: 18%; right: 10%; left: auto; }
+
+.shot__list {
+  display: none;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
-  letter-spacing: 0.02em;
+  font-size: 0.92rem;
+  line-height: 1.5;
 }
 
-.product__pair {
-  width: min(100%, var(--max));
-  margin: clamp(2.5rem, 5vw, 3.5rem) auto 0;
-  padding: 0 var(--pad);
+.shot__list li {
+  margin: 0.35rem 0;
+}
+
+.shot__list strong {
+  color: var(--ink);
+}
+
+.shot figcaption {
+  margin: 0.75rem 0 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* —— Download tiles —— */
+.dl-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: clamp(1rem, 2.5vw, 1.75rem);
+  gap: 1rem;
+  width: min(100%, 40rem);
+  margin: 1.5rem auto 0;
+  text-align: start;
 }
 
-.product__pair .product__shot img {
+.dl-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.15rem 1.2rem;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 0.4rem;
+  color: var(--ink);
+}
+
+.dl-tile__os {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.dl-tile__file {
+  margin: 0;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.75rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.dl-tile .btn {
+  margin-top: 0.35rem;
+  min-height: 2.85rem;
+  width: 100%;
+  text-align: center;
+}
+
+.panel .dl-tile .btn--solid {
+  background: var(--blue);
+  color: #fff;
+}
+
+.panel .dl-tile .btn--solid:hover {
+  background: var(--blue-hover);
+  color: #fff;
+}
+
+.panel .dl-tile .btn--ghost {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.verify {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.verify .tech {
+  color: var(--ink);
+}
+
+/* —— Trust —— */
+.trust {
+  background: var(--surface);
+  border-block: 1px solid var(--line);
+  padding: clamp(3rem, 6vw, 4.5rem) var(--pad);
+}
+
+.trust__inner {
+  width: min(100%, 46rem);
+  margin: 0 auto;
+}
+
+.trust__inner .lede {
+  margin-bottom: 1.25rem;
+}
+
+.trust__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1rem;
+}
+
+.trust__list h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.trust__list p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.98rem;
+  line-height: 1.55;
+}
+
+.trust__list .tech {
+  margin-top: 0.45rem;
+}
+
+.page .walk-shot {
+  display: block;
+  width: 100%;
+  max-width: 36rem;
+  height: auto;
+  margin: 1rem 0 1.5rem;
   border: 1px solid var(--line);
   border-radius: 0.25rem;
-  box-shadow: 0 18px 48px -24px rgba(18, 21, 26, 0.3);
 }
 
-.product__pair .product__shot figcaption {
-  width: 100%;
-  padding: 0;
-  margin-top: 0.75rem;
+.page ol.walk {
+  padding-inline-start: 1.25rem;
+  color: var(--muted);
+  line-height: 1.6;
 }
 
-.product__shot.is-in img:hover {
-  transform: translateY(-3px);
-  filter: saturate(1) contrast(1.04);
+.page ol.walk li {
+  margin: 0.55rem 0;
 }
 
 /* —— Outcomes / caps —— */
@@ -685,7 +908,8 @@ code {
 
 .outcomes__list h3 {
   margin: 0 0 0.4rem;
-  font-size: 1.35rem;
+  font-size: clamp(1.2rem, 2vw, 1.4rem);
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
@@ -896,8 +1120,57 @@ code {
 
   .outcomes__list,
   .versus__grid,
-  .product__pair {
+  .dl-grid {
     grid-template-columns: 1fr;
+  }
+
+  .display {
+    font-size: clamp(2rem, 9vw, 3.4rem);
+    line-height: 1.05;
+  }
+
+  .display--md {
+    font-size: clamp(1.75rem, 7vw, 2.75rem);
+  }
+
+  .app-hero__inner,
+  .shot {
+    padding-inline: 0;
+    width: 100%;
+  }
+
+  .app-hero__head,
+  .shot figcaption,
+  .product__intro {
+    padding-inline: var(--pad);
+  }
+
+  .app-hero__frame img,
+  .shot__stage img {
+    border-radius: 0;
+    border-inline: 0;
+  }
+
+  .shot-annotate {
+    display: none;
+  }
+
+  .shot__list {
+    display: block;
+    padding-inline: var(--pad);
+  }
+
+  .dl-grid {
+    width: 100%;
+  }
+
+  .dl-tile .btn {
+    min-height: 3rem;
+    font-size: 0.9rem;
+  }
+
+  .used-by {
+    max-width: 100%;
   }
 
   .panel__inner.narrow {
@@ -1278,6 +1551,25 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
         <p class="panel__meta">محلي · مشفّر · رخصة MIT</p>
       </section>
 
+      <section class="app-hero" aria-label="معاينة التطبيق">
+        <div class="app-hero__inner">
+          <div class="app-hero__head reveal" data-reveal>
+            <p class="eyebrow">شاهد المكتب</p>
+            <a class="app-hero__link" href="#get">حمّل التطبيق</a>
+          </div>
+          <figure class="app-hero__frame reveal" data-reveal>
+            <img
+              src="/assets/app-dashboard.jpg?v=14"
+              alt="لوحة تحكم CTHULU مع مؤشرات المخزون وشريط المسح ونظرة أسبوعية على الحركات"
+              width="1400"
+              height="900"
+              loading="lazy"
+            />
+            <figcaption>المكتب الحي: قيمة المخزون، الاستلام/الصرف، التنبيهات، وتوقعات الحركة</figcaption>
+          </figure>
+        </div>
+      </section>
+
       <section class="panel panel--photo" id="how" data-panel>
         <div class="panel__media" aria-hidden="true">
           <img class="panel__img" src="/assets/warehouse-aisle.jpg?v=6" alt="" width="2000" height="1333" loading="lazy" />
@@ -1324,11 +1616,11 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
         </div>
       </section>
 
-      <section class="product" id="product" aria-label="لقطات من التطبيق">
+            <section class="product" id="product" aria-label="لقطات من التطبيق">
         <div class="product__intro">
-          <p class="eyebrow reveal" data-reveal>التطبيق</p>
+          <p class="eyebrow reveal" data-reveal>سير العمل</p>
           <h2 class="display display--md reveal" data-reveal>
-            مصمّم لمكتب المسح.
+            شاشات حقيقية. مهام الممر الحقيقية.
           </h2>
           <p class="lede reveal" data-reveal>
             مؤشرات لوحة التحكم، قائمة مخزون ثنائية اللغة، وملصقات Code128 للطباعة —
@@ -1336,42 +1628,51 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
           </p>
         </div>
 
-        <figure class="product__shot product__shot--hero reveal" data-reveal>
-          <img
-            src="/assets/app-dashboard.jpg?v=6"
-            alt="لوحة تحكم CTHULU مع مؤشرات المخزون وشريط المسح ونظرة أسبوعية على الحركات"
-            width="1400"
-            height="900"
-            loading="lazy"
-          />
-          <figcaption>لوحة التحكم: قيمة المخزون، الاستلام/الصرف، التنبيهات، وتوقعات الحركة</figcaption>
-        </figure>
+        <article class="shot reveal" data-reveal>
+          <div class="shot__stage">
+            <img src="/assets/app-dashboard.jpg?v=14" alt="لوحة تحكم CTHULU مع مؤشرات المخزون وشريط المسح ونظرة أسبوعية على الحركات" width="1400" height="900" loading="lazy" />
+            <span class="shot-annotate shot-annotate--a"><span class="shot-annotate__n">1</span> المؤشرات</span>
+            <span class="shot-annotate shot-annotate--b"><span class="shot-annotate__n">2</span> شريط المسح</span>
+            <span class="shot-annotate shot-annotate--c"><span class="shot-annotate__n">3</span> الحركات</span>
+          </div>
+          <ol class="shot__list">
+            <li><strong>1 · المؤشرات</strong> — قيمة المخزون والاستلام/الصرف والتنبيهات</li>
+            <li><strong>2 · شريط المسح</strong> — ماسح أو لوحة مفاتيح</li>
+            <li><strong>3 · الحركات</strong> — نظرة أسبوعية وسجل</li>
+          </ol>
+          <figcaption>لوحة التحكم: اعرف حالة الأرضية بنظرة</figcaption>
+        </article>
 
-        <div class="product__pair">
-          <figure class="product__shot reveal" data-reveal>
-            <img
-              src="/assets/app-inventory.jpg?v=6"
-              alt="قائمة مخزون CTHULU مع البحث والتنبيهات ولوحة تفاصيل الصنف"
-              width="1400"
-              height="900"
-              loading="lazy"
-            />
-            <figcaption>المخزون: بحث، تنبيهات الحد الأدنى، وسجل الصنف</figcaption>
-          </figure>
-          <figure class="product__shot reveal" data-reveal>
-            <img
-              src="/assets/app-label.jpg?v=6"
-              alt="معاينة ملصق SKU في CTHULU مع باركود Code128 جاهز للطباعة"
-              width="1400"
-              height="900"
-              loading="lazy"
-            />
-            <figcaption>الملصقات: معاينة، حفظ PNG، أو طباعة Code128</figcaption>
-          </figure>
-        </div>
+        <article class="shot reveal" data-reveal>
+          <div class="shot__stage">
+            <img src="/assets/app-inventory.jpg?v=14" alt="قائمة مخزون CTHULU مع البحث والتنبيهات ولوحة تفاصيل الصنف" width="1400" height="900" loading="lazy" />
+            <span class="shot-annotate shot-annotate--d"><span class="shot-annotate__n">1</span> بحث</span>
+            <span class="shot-annotate shot-annotate--e"><span class="shot-annotate__n">2</span> تنبيهات</span>
+            <span class="shot-annotate shot-annotate--f"><span class="shot-annotate__n">3</span> لوحة الصنف</span>
+          </div>
+          <ol class="shot__list">
+            <li><strong>1 · بحث</strong> — اعثر على SKU بسرعة</li>
+            <li><strong>2 · تنبيهات</strong> — حد أدنى للمخزون</li>
+            <li><strong>3 · لوحة الصنف</strong> — التفاصيل والسجل</li>
+          </ol>
+          <figcaption>المخزون: بحث وتنبيهات وسجل الصنف</figcaption>
+        </article>
+
+        <article class="shot reveal" data-reveal>
+          <div class="shot__stage">
+            <img src="/assets/app-label.jpg?v=14" alt="معاينة ملصق SKU في CTHULU مع باركود Code128 جاهز للطباعة" width="1400" height="900" loading="lazy" />
+            <span class="shot-annotate shot-annotate--g"><span class="shot-annotate__n">1</span> معاينة</span>
+            <span class="shot-annotate shot-annotate--h"><span class="shot-annotate__n">2</span> طباعة / PNG</span>
+          </div>
+          <ol class="shot__list">
+            <li><strong>1 · معاينة</strong> — Code128 لرمز النظام</li>
+            <li><strong>2 · طباعة / PNG</strong> — احفظ أو اطبع للرف</li>
+          </ol>
+          <figcaption>الملصقات: معاينة وحفظ PNG أو طباعة Code128</figcaption>
+        </article>
       </section>
 
-      <section class="panel panel--photo" id="helps" data-panel>
+<section class="panel panel--photo" id="helps" data-panel>
         <div class="panel__media" aria-hidden="true">
           <img class="panel__img" src="/assets/warehouse-shelves.jpg?v=6" alt="" width="2000" height="2500" loading="lazy" />
           <div class="panel__shade panel__shade--heavy"></div>
@@ -1451,7 +1752,7 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
               <li>يعمل دون اتصال على Windows وLinux</li>
               <li>خزنة AES-GCM تبقى على الجهاز</li>
               <li>مبني لتدفّق ماسح لوحة المفاتيح</li>
-              <li>المثبّت يستبدل ملف التطبيق لا ملف الخزنة</li>
+              <li>المثبّت يستبدل ملف التطبيق لا ملف الخزنة — ومع ذلك انسخ احتياطياً</li>
             </ul>
           </article>
         </div>
@@ -1482,7 +1783,43 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
         </ul>
       </section>
 
-      <section class="panel panel--close" id="get" data-panel>
+      
+      <section class="trust" id="trust" aria-label="النسخ الاحتياطي والاستعادة وحدود التشفير">
+        <div class="trust__inner">
+          <p class="eyebrow reveal" data-reveal>الثقة</p>
+          <h2 class="display display--md reveal" data-reveal>نسخ احتياطي، استعادة، وحدود.</h2>
+          <p class="lede reveal" data-reveal>
+            محلي بالتصميم. اعرف ما هي الخزنة — وما الذي <em>لا</em> يضمنه التشفير.
+          </p>
+          <ul class="trust__list">
+            <li class="reveal" data-reveal>
+              <h3>أين تعيش الخزنة</h3>
+              <p>المخزون في ملف مشفّر على الجهاز (مع مجلد المرفقات).</p>
+              <p class="tech">Windows: %LOCALAPPDATA%\Cthulu\warehouse.db.enc</p>
+              <p class="tech">Linux: ~/.local/share/cthulu/warehouse.db.enc</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>النسخ الاحتياطي</h3>
+              <p>انسخ ملف الخزنة ومجلد المرفقات إلى مكان آمن. هذه مجموعة الاستعادة.</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>الاستعادة</h3>
+              <p>أعد تلك الملفات على جهاز يستطيع فتح الخزنة. فقدان سياق المفتاح المرتبط بالجهاز قد يجعل الخزنة غير قابلة للقراءة — احتفظ بنسخ احتياطية.</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>حدود التشفير</h3>
+              <p>AES-GCM يحمي الخزنة على القرص. هذا تصميم يمكن فحصه في المصدر — <strong>وليس</strong> تدقيقاً أمنياً مستقلاً. وضع LAN يستخدم شهادة ذاتية التوقيع؛ لا تعرض مضيف LAN للإنترنت العام.</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>الترقيات</h3>
+              <p>المثبّت يستبدل ملف التطبيق لا ملف الخزنة — ومع ذلك انسخ احتياطياً قبل تغييرات كبيرة.</p>
+            </li>
+          </ul>
+          <p class="meta-line reveal" data-reveal style="margin-top:1.25rem"><a href="/ar/docs/">التوثيق</a> · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY.md</a></p>
+        </div>
+      </section>
+
+<section class="panel panel--close" id="get" data-panel>
         <div class="panel__media" aria-hidden="true">
           <img class="panel__img" src="/assets/warehouse-floor.jpg?v=6" alt="" width="2000" height="2667" loading="lazy" />
           <div class="panel__shade panel__shade--heavy"></div>
@@ -1495,30 +1832,28 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
             جاهز لممر المستودع؟
           </h2>
           <p class="lede reveal" data-reveal>
-            حمّل الإصدار 1.5.0 لجهاز أرضية المستودع. تحقق من SHA-256 أدناه. ملف الخزنة يبقى على الجهاز؛
-            المثبّت يستبدل التطبيق فقط.
+            حمّل الإصدار 1.5.0 لجهاز أرضية المستودع. المثبّت يستبدل ملف التطبيق لا الخزنة — ومع ذلك انسخ احتياطياً.
           </p>
-          <div class="cta-row reveal" data-reveal>
-            <a
-              class="btn btn--solid"
-              href="/downloads/Cthulu-Setup-1.5.0.exe"
-              download
-              >تحميل لـ Windows</a
-            >
-            <a
-              class="btn btn--ghost"
-              href="/downloads/Cthulu-linux-x86_64.tar.gz"
-              download
-              >تحميل لـ Linux</a
-            >
+          <div class="dl-grid reveal" data-reveal>
+            <div class="dl-tile">
+              <p class="dl-tile__os">Windows</p>
+              <p class="dl-tile__file">Cthulu-Setup-1.5.0.exe</p>
+              <a class="btn btn--solid" href="/downloads/Cthulu-Setup-1.5.0.exe" download>تحميل لـ Windows</a>
+            </div>
+            <div class="dl-tile">
+              <p class="dl-tile__os">Linux</p>
+              <p class="dl-tile__file">Cthulu-linux-x86_64.tar.gz</p>
+              <a class="btn btn--ghost" href="/downloads/Cthulu-linux-x86_64.tar.gz" download>تحميل لـ Linux</a>
+            </div>
           </div>
           <div class="verify reveal" data-reveal>
             <p><strong>تحقق من التنزيل</strong> · <a href="/downloads/SHA256SUMS.txt">SHA256SUMS.txt</a> · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">إصدار GitHub</a> · <a href="/ar/changelog/">السجل</a></p>
             <p>تفضل المصدر على Linux؟ <a href="/ar/docs/">انسخ المستودع وشغّل — راجع التوثيق</a> (بدون حاجة للحزمة).</p>
-            <p>Windows EXE SHA-256:<br /><code>5f742ab1f0f0d7b88e639956803aff673a21cbfa347350fcab1195884cf014c0</code></p>
-            <p>Linux tarball SHA-256:<br /><code>19b2df403e1937f7138c63ed5c75e2a114f6c9f48591dd8dfd09905479359580</code></p>
+            <p class="tech">Windows EXE SHA-256: 5f742ab1f0f0d7b88e639956803aff673a21cbfa347350fcab1195884cf014c0</p>
+            <p class="tech">Linux tarball SHA-256: 19b2df403e1937f7138c63ed5c75e2a114f6c9f48591dd8dfd09905479359580</p>
             <p>قد يحذّر SmartScreen من بناء ناشر مستقل غير موقّع — متوقع حتى يتوفر توقيع رقمي.</p>
           </div>
+
           <p class="credit reveal" data-reveal>أنشأه قيس القيسي · مشروع مستقل وليس منتج شركة · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse" rel="noopener" style="color:inherit;text-decoration:underline">عرض المصدر</a></p>
         </div>
       </section>
@@ -1538,6 +1873,6 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
       </div>
     </footer>
 
-    <script src="/main.js?v=13" defer></script>
+    <script src="/main.js?v=14" defer></script>
   </body>
 </html>

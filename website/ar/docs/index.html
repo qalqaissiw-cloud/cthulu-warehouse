@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>توثيق CTHULU</title>
-    <meta name="description" content="توثيق نظام مخزون CTHULU: التشغيل من المصدر وملاحظات الأمان والتنزيلات." />
+    <meta name="description" content="تثبيت CTHULU على Windows أو Linux والتحقق من التنزيلات وحدود النسخ الاحتياطي والتشفير." />
     <link rel="canonical" href="https://cuthulu.site/ar/docs/" />
     <meta name="robots" content="index, follow" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -13,7 +13,7 @@
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=12" />
+    <link rel="stylesheet" href="/styles.css?v=14" />
   </head>
   <body>
     <a class="skip" href="#content">تخطّى إلى المحتوى</a>
@@ -24,27 +24,33 @@
       </button>
       <nav class="top__nav" id="site-nav" aria-label="القائمة">
         <a href="/ar/#get">حمّل التطبيق</a>
-        <a href="/docs/">التوثيق</a>
+        <a href="/ar/docs/">التوثيق</a>
         <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse" rel="noopener">المصدر</a>
         <a class="top__lang" href="/docs/" lang="en" hreflang="en">English</a>
       </nav>
     </header>
     <main id="content" class="page">
       <h1>التوثيق</h1>
-      <p>CTHULU مفتوح المصدر برخصة MIT. اقرأ الشيفرة، شغّله محلياً، وتحقق من التنزيلات.</p>
-      <h2>ابدأ من هنا</h2>
-      <ul>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse#readme">README — التشغيل من المصدر</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY — ملاحظات تشفير الخزنة</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/CHANGELOG.md">CHANGELOG</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/LICENSE">رخصة MIT</a></li>
-        <li><a href="/downloads/SHA256SUMS.txt">مجاميع SHA-256 (الإصدار 1.5.0)</a></li>
-        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">إصدارات GitHub</a></li>
-      </ul>
-      <h2>Linux: التشغيل من GitHub (بدون تنزيل الحزمة)</h2>
-      <p>
-        لا حاجة لملف <code>Cthulu-linux-x86_64.tar.gz</code>. انسخ المستودع وشغّل من المصدر:
-      </p>
+      <p>CTHULU مفتوح المصدر برخصة MIT. ثبّته، تحقق من التنزيلات، وافهم الخزنة المحلية.</p>
+
+      <h2>دليل التثبيت المختصر</h2>
+
+      <h3>Windows</h3>
+      <ol class="walk">
+        <li>حمّل <code>Cthulu-Setup-1.5.0.exe</code> من <a href="/ar/#get">الموقع</a> أو <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">إصدارات GitHub</a>.</li>
+        <li>تحقق من SHA-256 مقابل <a href="/downloads/SHA256SUMS.txt">SHA256SUMS.txt</a>.</li>
+        <li>شغّل المثبّت. قد يحذّر SmartScreen من بناء غير موقّع — متوقع لناشر مستقل.</li>
+        <li>افتح CTHULU. يفترض أن تصل إلى مكتب المسح.</li>
+      </ol>
+      <img class="walk-shot" src="/assets/app-dashboard.jpg?v=14" alt="لوحة تحكم CTHULU بعد التثبيت" width="1400" height="900" loading="lazy" />
+
+      <h3>Linux — الحزمة</h3>
+      <ol class="walk">
+        <li>حمّل <code>Cthulu-linux-x86_64.tar.gz</code> وتحقق من SHA-256.</li>
+        <li>فك الضغط وشغّل المشغّل المرفق.</li>
+      </ol>
+
+      <h3>Linux — من GitHub (بدون حزمة)</h3>
       <pre class="code-block"><code>git clone https://github.com/qalqaissiw-cloud/cthulu-warehouse.git
 cd cthulu-warehouse
 
@@ -58,16 +64,26 @@ python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 python3 app.py --brand cthulu</code></pre>
-      <p>
-        بعد تثبيت الاعتماديات يمكن استخدام المساعد:
-        <code>WAREHOUSE_BRAND=cthulu ./Start\ Scanner\ Inventory.sh</code>
-      </p>
+      <p>المساعد: <code>WAREHOUSE_BRAND=cthulu ./Start\ Scanner\ Inventory.sh</code></p>
+      <img class="walk-shot" src="/assets/app-inventory.jpg?v=14" alt="قائمة مخزون CTHULU بعد التشغيل" width="1400" height="900" loading="lazy" />
 
-      <h2>الادعاءات باختصار</h2>
+      <h2>النسخ الاحتياطي والاستعادة وحدود التشفير</h2>
       <ul>
-        <li><strong>بدون اشتراك:</strong> مجاني للتشغيل وفق رخصة MIT.</li>
-        <li><strong>خزنة محلية:</strong> SQLite مشفّر بـ AES-GCM على الجهاز — راجع SECURITY. هذا ليس تدقيقاً أمنياً مستقلاً.</li>
-        <li><strong>الترقيات:</strong> المثبّت يستبدل ملف التطبيق ولا يحذف ملف الخزنة. احتفظ بنسخ احتياطية.</li>
+        <li><strong>مسارات الخزنة:</strong> Windows <code>%LOCALAPPDATA%\Cthulu\warehouse.db.enc</code> · Linux <code>~/.local/share/cthulu/warehouse.db.enc</code></li>
+        <li><strong>النسخ الاحتياطي:</strong> انسخ ملف الخزنة ومجلد <code>attachments/</code>.</li>
+        <li><strong>الاستعادة:</strong> أعد تلك الملفات. فقدان سياق المفتاح المرتبط بالجهاز قد يجعل الخزنة غير قابلة للقراءة.</li>
+        <li><strong>التشفير:</strong> AES-GCM على القرص — يمكن فحصه في المصدر، <strong>وليس</strong> تدقيقاً مستقلاً. LAN بشهادة ذاتية التوقيع؛ أبقِه بعيداً عن الإنترنت العام.</li>
+        <li><strong>الترقيات:</strong> المثبّت يستبدل التطبيق لا الخزنة — ومع ذلك انسخ احتياطياً.</li>
+      </ul>
+      <p>التفاصيل الكاملة: <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY.md</a></p>
+
+      <h2>روابط إضافية</h2>
+      <ul>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse#readme">README</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/CHANGELOG.md">CHANGELOG</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/LICENSE">رخصة MIT</a></li>
+        <li><a href="/downloads/SHA256SUMS.txt">مجاميع SHA-256 (1.5.0)</a></li>
+        <li><a href="/ar/support/">الدعم</a></li>
       </ul>
     </main>
     <footer class="foot">
@@ -75,14 +91,14 @@ python3 app.py --brand cthulu</code></pre>
         <p><strong>CTHULU</strong> للمخازن، رخصة MIT</p>
         <p class="foot__links">
           <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse">GitHub</a>
-          <a href="/docs/">التوثيق</a>
-          <a href="/privacy/">الخصوصية</a>
-          <a href="/changelog/">السجل</a>
-          <a href="/support/">الدعم</a>
+          <a href="/ar/docs/">التوثيق</a>
+          <a href="/ar/privacy/">الخصوصية</a>
+          <a href="/ar/changelog/">السجل</a>
+          <a href="/ar/support/">الدعم</a>
         </p>
         <p class="foot__note">مشروع مستقل من إعداد قيس القيسي — ليس منتج شركة.</p>
       </div>
     </footer>
-    <script src="/main.js?v=12" defer></script>
+    <script src="/main.js?v=14" defer></script>
   </body>
 </html>

@@ -79,7 +79,7 @@
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=13" />
+    <link rel="stylesheet" href="/styles.css?v=14" />
     <style id="cthulu-critical">
 /* Cthulu marketing — cinematic full-bleed, monument-inspired */
 
@@ -468,12 +468,22 @@ code {
 
 .lede {
   margin: 0;
-  max-width: 36rem;
+  max-width: 32rem;
   font-family: var(--font-body);
-  font-size: clamp(1.05rem, 2vw, 1.25rem);
+  font-size: clamp(1.02rem, 1.9vw, 1.2rem);
   font-weight: 400;
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--muted);
+}
+
+.tech,
+.meta-line {
+  margin: 0.35rem 0 0;
+  font-family: ui-monospace, "Cascadia Code", Menlo, monospace;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: break-word;
 }
 
 .eyebrow {
@@ -556,8 +566,9 @@ code {
 }
 
 .steps__item h3 {
-  margin: 0 0 0.35rem;
-  font-size: 1.35rem;
+  margin: 0 0 0.45rem;
+  font-size: clamp(1.25rem, 2.2vw, 1.5rem);
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
@@ -565,6 +576,8 @@ code {
   margin: 0;
   color: var(--muted);
   max-width: 28rem;
+  font-size: 0.98rem;
+  line-height: 1.55;
 }
 
 .steps__visual {
@@ -580,9 +593,63 @@ code {
   filter: saturate(0.85) contrast(1.05);
 }
 
-/* —— Product screenshots —— */
-.product {
+/* —— App desk band (post-hero) —— */
+.app-hero {
   background: var(--surface);
+  border-block: 1px solid var(--line);
+  padding: clamp(2rem, 5vw, 3.5rem) 0 clamp(2.5rem, 6vw, 4rem);
+}
+
+.app-hero__inner {
+  width: min(100%, calc(var(--max) + 6rem));
+  margin: 0 auto;
+  padding: 0 var(--pad);
+}
+
+.app-hero__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.app-hero__head .eyebrow {
+  margin: 0;
+}
+
+.app-hero__link {
+  color: var(--blue);
+  font-weight: 700;
+  font-size: 0.95rem;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.app-hero__frame {
+  margin: 0;
+  width: 100%;
+}
+
+.app-hero__frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  box-shadow: 0 28px 70px -32px rgba(18, 21, 26, 0.4);
+}
+
+.app-hero__frame figcaption {
+  margin: 0.85rem 0 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* —— Product / annotated screenshots —— */
+.product {
+  background: #fff;
   border-block: 1px solid var(--line);
   padding: clamp(3rem, 7vw, 5.5rem) 0 clamp(4rem, 8vw, 6rem);
 }
@@ -596,68 +663,224 @@ code {
 
 .product__intro .lede {
   color: var(--muted);
-  max-width: 36rem;
+  max-width: 32rem;
 }
 
-.product__shot {
+.shot {
+  width: min(100%, calc(var(--max) + 4rem));
+  margin: 0 auto clamp(2.75rem, 5vw, 4rem);
+  padding: 0 var(--pad);
+}
+
+.shot:last-child {
+  margin-bottom: 0;
+}
+
+.shot__stage {
+  position: relative;
   margin: 0;
-  width: 100%;
 }
 
-.product__shot img {
+.shot__stage img {
   display: block;
   width: 100%;
   height: auto;
-  border-block: 1px solid var(--line);
-  filter: saturate(0.98) contrast(1.02);
-  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), filter 0.4s ease;
+  border: 1px solid var(--line);
+  border-radius: 0.2rem;
+  box-shadow: 0 22px 56px -28px rgba(18, 21, 26, 0.35);
 }
 
-.product__shot--hero {
-  width: min(100%, calc(var(--max) + 4rem));
-  margin: 0 auto;
-  padding: 0 var(--pad);
-}
-
-.product__shot--hero img {
+.shot-annotate {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: min(14rem, 46%);
+  padding: 0.35rem 0.55rem;
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--line);
   border-radius: 0.25rem;
-  box-shadow: 0 24px 60px -28px rgba(18, 21, 26, 0.35);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+  box-shadow: 0 8px 20px rgba(18, 21, 26, 0.12);
+  pointer-events: none;
 }
 
-.product__shot figcaption {
-  width: min(100%, var(--max));
-  margin: 0.85rem auto 0;
-  padding: 0 var(--pad);
-  font-size: 0.9rem;
+.shot-annotate__n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 0.68rem;
+  flex-shrink: 0;
+}
+
+.shot-annotate--a { top: 8%; left: 4%; }
+.shot-annotate--b { top: 22%; left: 28%; }
+.shot-annotate--c { bottom: 14%; right: 6%; left: auto; }
+.shot-annotate--d { top: 12%; left: 5%; }
+.shot-annotate--e { top: 18%; right: 8%; left: auto; }
+.shot-annotate--f { bottom: 16%; left: 8%; }
+.shot-annotate--g { top: 14%; left: 10%; }
+.shot-annotate--h { bottom: 18%; right: 10%; left: auto; }
+
+.shot__list {
+  display: none;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
-  letter-spacing: 0.02em;
+  font-size: 0.92rem;
+  line-height: 1.5;
 }
 
-.product__pair {
-  width: min(100%, var(--max));
-  margin: clamp(2.5rem, 5vw, 3.5rem) auto 0;
-  padding: 0 var(--pad);
+.shot__list li {
+  margin: 0.35rem 0;
+}
+
+.shot__list strong {
+  color: var(--ink);
+}
+
+.shot figcaption {
+  margin: 0.75rem 0 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* —— Download tiles —— */
+.dl-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: clamp(1rem, 2.5vw, 1.75rem);
+  gap: 1rem;
+  width: min(100%, 40rem);
+  margin: 1.5rem auto 0;
+  text-align: start;
 }
 
-.product__pair .product__shot img {
+.dl-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.15rem 1.2rem;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 0.4rem;
+  color: var(--ink);
+}
+
+.dl-tile__os {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.dl-tile__file {
+  margin: 0;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.75rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.dl-tile .btn {
+  margin-top: 0.35rem;
+  min-height: 2.85rem;
+  width: 100%;
+  text-align: center;
+}
+
+.panel .dl-tile .btn--solid {
+  background: var(--blue);
+  color: #fff;
+}
+
+.panel .dl-tile .btn--solid:hover {
+  background: var(--blue-hover);
+  color: #fff;
+}
+
+.panel .dl-tile .btn--ghost {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.verify {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.verify .tech {
+  color: var(--ink);
+}
+
+/* —— Trust —— */
+.trust {
+  background: var(--surface);
+  border-block: 1px solid var(--line);
+  padding: clamp(3rem, 6vw, 4.5rem) var(--pad);
+}
+
+.trust__inner {
+  width: min(100%, 46rem);
+  margin: 0 auto;
+}
+
+.trust__inner .lede {
+  margin-bottom: 1.25rem;
+}
+
+.trust__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1rem;
+}
+
+.trust__list h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.trust__list p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.98rem;
+  line-height: 1.55;
+}
+
+.trust__list .tech {
+  margin-top: 0.45rem;
+}
+
+.page .walk-shot {
+  display: block;
+  width: 100%;
+  max-width: 36rem;
+  height: auto;
+  margin: 1rem 0 1.5rem;
   border: 1px solid var(--line);
   border-radius: 0.25rem;
-  box-shadow: 0 18px 48px -24px rgba(18, 21, 26, 0.3);
 }
 
-.product__pair .product__shot figcaption {
-  width: 100%;
-  padding: 0;
-  margin-top: 0.75rem;
+.page ol.walk {
+  padding-inline-start: 1.25rem;
+  color: var(--muted);
+  line-height: 1.6;
 }
 
-.product__shot.is-in img:hover {
-  transform: translateY(-3px);
-  filter: saturate(1) contrast(1.04);
+.page ol.walk li {
+  margin: 0.55rem 0;
 }
 
 /* —— Outcomes / caps —— */
@@ -684,7 +907,8 @@ code {
 
 .outcomes__list h3 {
   margin: 0 0 0.4rem;
-  font-size: 1.35rem;
+  font-size: clamp(1.2rem, 2vw, 1.4rem);
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
@@ -895,8 +1119,57 @@ code {
 
   .outcomes__list,
   .versus__grid,
-  .product__pair {
+  .dl-grid {
     grid-template-columns: 1fr;
+  }
+
+  .display {
+    font-size: clamp(2rem, 9vw, 3.4rem);
+    line-height: 1.05;
+  }
+
+  .display--md {
+    font-size: clamp(1.75rem, 7vw, 2.75rem);
+  }
+
+  .app-hero__inner,
+  .shot {
+    padding-inline: 0;
+    width: 100%;
+  }
+
+  .app-hero__head,
+  .shot figcaption,
+  .product__intro {
+    padding-inline: var(--pad);
+  }
+
+  .app-hero__frame img,
+  .shot__stage img {
+    border-radius: 0;
+    border-inline: 0;
+  }
+
+  .shot-annotate {
+    display: none;
+  }
+
+  .shot__list {
+    display: block;
+    padding-inline: var(--pad);
+  }
+
+  .dl-grid {
+    width: 100%;
+  }
+
+  .dl-tile .btn {
+    min-height: 3rem;
+    font-size: 0.9rem;
+  }
+
+  .used-by {
+    max-width: 100%;
   }
 
   .panel__inner.narrow {
@@ -1277,6 +1550,25 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
         <p class="panel__meta">Local · Encrypted · MIT</p>
       </section>
 
+      <section class="app-hero" aria-label="Application preview">
+        <div class="app-hero__inner">
+          <div class="app-hero__head reveal" data-reveal>
+            <p class="eyebrow">See the desk</p>
+            <a class="app-hero__link" href="#get">Get the app</a>
+          </div>
+          <figure class="app-hero__frame reveal" data-reveal>
+            <img
+              src="/assets/app-dashboard.jpg?v=14"
+              alt="CTHULU dashboard with inventory KPIs, scan bar, and weekly movement overview"
+              width="1400"
+              height="900"
+              loading="lazy"
+            />
+            <figcaption>Live desk: stock value, receive/issue $, alerts, and movement outlook</figcaption>
+          </figure>
+        </div>
+      </section>
+
       <!-- 2. How it works -->
       <section class="panel panel--photo" id="how" data-panel>
         <div class="panel__media" aria-hidden="true">
@@ -1327,9 +1619,9 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
       <!-- Product screenshots -->
       <section class="product" id="product" aria-label="Application screenshots">
         <div class="product__intro">
-          <p class="eyebrow reveal" data-reveal>The application</p>
+          <p class="eyebrow reveal" data-reveal>Workflows</p>
           <h2 class="display display--md reveal" data-reveal>
-            Built for the scan desk.
+            Real screens. Real aisle jobs.
           </h2>
           <p class="lede reveal" data-reveal>
             Dashboard KPIs, a bilingual stock list, and printable Code128 labels —
@@ -1337,39 +1629,48 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
           </p>
         </div>
 
-        <figure class="product__shot product__shot--hero reveal" data-reveal>
-          <img
-            src="/assets/app-dashboard.jpg?v=5"
-            alt="CTHULU dashboard with inventory KPIs, scan bar, and weekly movement overview"
-            width="1400"
-            height="900"
-            loading="lazy"
-          />
-          <figcaption>Dashboard: stock value, receive/issue $, alerts, and movement outlook</figcaption>
-        </figure>
+        <article class="shot reveal" data-reveal>
+          <div class="shot__stage">
+            <img src="/assets/app-dashboard.jpg?v=14" alt="CTHULU dashboard with inventory KPIs, scan bar, and weekly movement overview" width="1400" height="900" loading="lazy" />
+            <span class="shot-annotate shot-annotate--a"><span class="shot-annotate__n">1</span> KPIs</span>
+            <span class="shot-annotate shot-annotate--b"><span class="shot-annotate__n">2</span> Scan bar</span>
+            <span class="shot-annotate shot-annotate--c"><span class="shot-annotate__n">3</span> Movements</span>
+          </div>
+          <ol class="shot__list">
+            <li><strong>1 · KPIs</strong> — stock value, receive/issue $, alerts</li>
+            <li><strong>2 · Scan bar</strong> — wedge or keyboard entry</li>
+            <li><strong>3 · Movements</strong> — weekly outlook and history</li>
+          </ol>
+          <figcaption>Dashboard: know the floor at a glance</figcaption>
+        </article>
 
-        <div class="product__pair">
-          <figure class="product__shot reveal" data-reveal>
-            <img
-              src="/assets/app-inventory.jpg?v=5"
-              alt="CTHULU inventory stock list with search, alerts, and item detail panel"
-              width="1400"
-              height="900"
-              loading="lazy"
-            />
-            <figcaption>Inventory: search, min alerts, and item history</figcaption>
-          </figure>
-          <figure class="product__shot reveal" data-reveal>
-            <img
-              src="/assets/app-label.jpg?v=5"
-              alt="CTHULU SKU label preview with Code128 barcode ready to print"
-              width="1400"
-              height="900"
-              loading="lazy"
-            />
-            <figcaption>Labels: preview, save PNG, or print Code128</figcaption>
-          </figure>
-        </div>
+        <article class="shot reveal" data-reveal>
+          <div class="shot__stage">
+            <img src="/assets/app-inventory.jpg?v=14" alt="CTHULU inventory stock list with search, alerts, and item detail panel" width="1400" height="900" loading="lazy" />
+            <span class="shot-annotate shot-annotate--d"><span class="shot-annotate__n">1</span> Search</span>
+            <span class="shot-annotate shot-annotate--e"><span class="shot-annotate__n">2</span> Alerts</span>
+            <span class="shot-annotate shot-annotate--f"><span class="shot-annotate__n">3</span> Item panel</span>
+          </div>
+          <ol class="shot__list">
+            <li><strong>1 · Search</strong> — find SKUs fast</li>
+            <li><strong>2 · Alerts</strong> — min-stock warnings</li>
+            <li><strong>3 · Item panel</strong> — detail and history</li>
+          </ol>
+          <figcaption>Inventory: search, alerts, and item history</figcaption>
+        </article>
+
+        <article class="shot reveal" data-reveal>
+          <div class="shot__stage">
+            <img src="/assets/app-label.jpg?v=14" alt="CTHULU SKU label preview with Code128 barcode ready to print" width="1400" height="900" loading="lazy" />
+            <span class="shot-annotate shot-annotate--g"><span class="shot-annotate__n">1</span> Preview</span>
+            <span class="shot-annotate shot-annotate--h"><span class="shot-annotate__n">2</span> Print / PNG</span>
+          </div>
+          <ol class="shot__list">
+            <li><strong>1 · Preview</strong> — Code128 of Sys SKU</li>
+            <li><strong>2 · Print / PNG</strong> — save or print for the shelf</li>
+          </ol>
+          <figcaption>Labels: preview, save PNG, or print Code128</figcaption>
+        </article>
       </section>
 
       <!-- 3. Why it exists -->
@@ -1455,7 +1756,7 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
               <li>Works offline on Windows and Linux</li>
               <li>AES-GCM vault stays on the machine</li>
               <li>Built for scanner wedge workflows</li>
-              <li>Setup replaces the app binary, not the vault file</li>
+              <li>Setup replaces the app binary, not the vault file — still back up</li>
             </ul>
           </article>
         </div>
@@ -1487,6 +1788,42 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
         </ul>
       </section>
 
+
+      <section class="trust" id="trust" aria-label="Backup, recovery, and encryption">
+        <div class="trust__inner">
+          <p class="eyebrow reveal" data-reveal>Trust</p>
+          <h2 class="display display--md reveal" data-reveal>Backup, recovery, limits.</h2>
+          <p class="lede reveal" data-reveal>
+            Local by design. Know what the vault is — and what encryption does <em>not</em> guarantee.
+          </p>
+          <ul class="trust__list">
+            <li class="reveal" data-reveal>
+              <h3>Where the vault lives</h3>
+              <p>Stock lives in an encrypted file on the PC (plus an attachments folder).</p>
+              <p class="tech">Windows: %LOCALAPPDATA%\Cthulu\warehouse.db.enc</p>
+              <p class="tech">Linux: ~/.local/share/cthulu/warehouse.db.enc</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>Backup</h3>
+              <p>Copy the vault file and the attachments folder to safe storage. That is your recovery set.</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>Recovery</h3>
+              <p>Restore those files on a machine that can open the vault. Losing the machine-bound key context can make a vault unreadable — keep backups.</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>Encryption limits</h3>
+              <p>AES-GCM protects the on-disk vault. This is a design you can inspect in source — <strong>not</strong> an independent audit. LAN mode uses a self-signed certificate; do not expose the LAN host to the public internet.</p>
+            </li>
+            <li class="reveal" data-reveal>
+              <h3>Upgrades</h3>
+              <p>Setup replaces the app binary, not the vault file — still back up before major changes.</p>
+            </li>
+          </ul>
+          <p class="meta-line reveal" data-reveal style="margin-top:1.25rem"><a href="/docs/">Docs</a> · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY.md</a></p>
+        </div>
+      </section>
+
       <!-- 6. Close CTA -->
       <section class="panel panel--close" id="get" data-panel>
         <div class="panel__media" aria-hidden="true">
@@ -1501,30 +1838,28 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
             Ready for the aisle?
           </h2>
           <p class="lede reveal" data-reveal>
-            Download v1.5.0 for your floor PC. Verify SHA-256 below. The vault file stays on the machine;
-            setup replaces the app only.
+            Download v1.5.0 for your floor PC. Setup replaces the app binary, not the vault file — still back up.
           </p>
-          <div class="cta-row reveal" data-reveal>
-            <a
-              class="btn btn--solid"
-              href="/downloads/Cthulu-Setup-1.5.0.exe"
-              download
-              >Download for Windows</a
-            >
-            <a
-              class="btn btn--ghost"
-              href="/downloads/Cthulu-linux-x86_64.tar.gz"
-              download
-              >Download for Linux</a
-            >
+          <div class="dl-grid reveal" data-reveal>
+            <div class="dl-tile">
+              <p class="dl-tile__os">Windows</p>
+              <p class="dl-tile__file">Cthulu-Setup-1.5.0.exe</p>
+              <a class="btn btn--solid" href="/downloads/Cthulu-Setup-1.5.0.exe" download>Download for Windows</a>
+            </div>
+            <div class="dl-tile">
+              <p class="dl-tile__os">Linux</p>
+              <p class="dl-tile__file">Cthulu-linux-x86_64.tar.gz</p>
+              <a class="btn btn--ghost" href="/downloads/Cthulu-linux-x86_64.tar.gz" download>Download for Linux</a>
+            </div>
           </div>
           <div class="verify reveal" data-reveal>
             <p><strong>Verify downloads</strong> · <a href="/downloads/SHA256SUMS.txt">SHA256SUMS.txt</a> · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">GitHub Release</a> · <a href="/changelog/">Changelog</a></p>
-            <p>Windows EXE SHA-256:<br /><code>5f742ab1f0f0d7b88e639956803aff673a21cbfa347350fcab1195884cf014c0</code></p>
-            <p>Linux tarball SHA-256:<br /><code>19b2df403e1937f7138c63ed5c75e2a114f6c9f48591dd8dfd09905479359580</code></p>
+            <p class="tech">Windows EXE SHA-256: 5f742ab1f0f0d7b88e639956803aff673a21cbfa347350fcab1195884cf014c0</p>
+            <p class="tech">Linux tarball SHA-256: 19b2df403e1937f7138c63ed5c75e2a114f6c9f48591dd8dfd09905479359580</p>
             <p>Prefer source on Linux? <a href="/docs/">Clone and run from GitHub — see Docs</a> (no tarball needed).</p>
             <p>Unsigned independent publisher builds may trigger SmartScreen — expected until code signing.</p>
           </div>
+
           <p class="credit reveal" data-reveal>Created by Qais Alqaissi · Independent project, not a company product · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse" rel="noopener" style="color:inherit;text-decoration:underline">View source</a></p>
         </div>
       </section>
@@ -1544,6 +1879,6 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
       </div>
     </footer>
 
-    <script src="/main.js?v=13" defer></script>
+    <script src="/main.js?v=14" defer></script>
   </body>
 </html>

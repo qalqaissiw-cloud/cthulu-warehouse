@@ -13,8 +13,23 @@ CTHULU is a **local** desktop app. It is not a hosted SaaS and does not require 
 
 - Windows: `%LOCALAPPDATA%\Cthulu\warehouse.db.enc`
 - Linux: `~/.local/share/cthulu/warehouse.db.enc`
+- Attachments: `attachments/` beside the vault
 
-LAN multi-user mode uses a self-signed HTTPS host on your network. Clients trust that LAN certificate for connectivity; do not expose the LAN host to the public internet.
+## Backup
+
+Copy the vault file **and** the attachments folder to safe storage. That pair is your recovery set.
+
+## Recovery
+
+Restore those files onto a machine that can open the vault with the app. Losing the machine-bound key context can make a vault unreadable — keep backups before hardware changes or OS reinstalls.
+
+## Upgrades
+
+Installers replace the **app binary**, not the vault file. Still back up before major upgrades.
+
+## LAN mode
+
+LAN multi-user mode uses a **self-signed** HTTPS certificate on your network. Do not expose the LAN host to the public internet.
 
 ## Downloads
 
