@@ -11,15 +11,37 @@ Open-source barcode warehouse inventory for the floor PC: **In / Out / Inventory
 
 ## Run from source
 
+### Linux (clone from GitHub — no tarball)
+
+You do **not** need `Cthulu-linux-x86_64.tar.gz`. Clone the repo and run:
+
 ```bash
+git clone https://github.com/qalqaissiw-cloud/cthulu-warehouse.git
+cd cthulu-warehouse
+
+# Fedora
+sudo dnf install python3 python3-tkinter python3-pip git
+
+# Debian/Ubuntu
+# sudo apt install python3 python3-tk python3-venv python3-pip git
+
+python3 -m venv .venv
+source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 python3 app.py --brand cthulu
 ```
 
-Linux helper:
+After dependencies are installed, you can also use the helper:
 
 ```bash
 WAREHOUSE_BRAND=cthulu ./Start\ Scanner\ Inventory.sh
+```
+
+### Already have the tree
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 app.py --brand cthulu
 ```
 
 Windows: double-click `Start Scanner Inventory.bat` (or run the same `app.py` command).
