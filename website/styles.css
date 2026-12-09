@@ -694,6 +694,36 @@ code {
   letter-spacing: 0.04em;
 }
 
+.used-by {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  max-width: 36rem;
+}
+
+.used-by__logo {
+  width: 2.75rem;
+  height: 2.75rem;
+  object-fit: contain;
+  border-radius: 0.35rem;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.used-by__text {
+  margin: 0;
+  color: var(--on-photo-muted);
+  font-size: 0.95rem;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+}
+
+.panel .used-by__text {
+  color: var(--on-photo-muted);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.4);
+}
+
 .code-block {
   margin: 1.25rem auto 0;
   max-width: 34rem;

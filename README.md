@@ -4,7 +4,7 @@ Open-source barcode warehouse inventory for the floor PC: **In / Out / Inventory
 
 **Created by Qais Alqaissi** — an independent project (not a company product).
 
-- In production use at **Synergy Auto** (Jordan)
+- In production use at **Synergy Auto** (Jordan) — automotive trading, spare parts, and service
 - Website: [https://cuthulu.site](https://cuthulu.site)
 - License: [MIT](LICENSE)
 - Security notes: [SECURITY.md](SECURITY.md)

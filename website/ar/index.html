@@ -80,7 +80,7 @@
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=12" />
+    <link rel="stylesheet" href="/styles.css?v=13" />
     <style id="cthulu-critical">
 /* Cthulu marketing — cinematic full-bleed, monument-inspired */
 
@@ -778,6 +778,36 @@ code {
   letter-spacing: 0.04em;
 }
 
+.used-by {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  max-width: 36rem;
+}
+
+.used-by__logo {
+  width: 2.75rem;
+  height: 2.75rem;
+  object-fit: contain;
+  border-radius: 0.35rem;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.used-by__text {
+  margin: 0;
+  color: var(--on-photo-muted);
+  font-size: 0.95rem;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+}
+
+.panel .used-by__text {
+  color: var(--on-photo-muted);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.4);
+}
+
 .code-block {
   margin: 1.25rem auto 0;
   max-width: 34rem;
@@ -1228,9 +1258,18 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
             مخزون باركود مفتوح المصدر برخصة MIT يعمل على جهازك. أدخِل وأخرِج، واحفظ خزنة AES-GCM محلية.
             بدون اشتراك.
           </p>
-          <p class="credit reveal" data-reveal>
-            يُستخدم بالفعل في مستودع Synergy Auto في الأردن.
-          </p>
+          <div class="used-by reveal" data-reveal>
+            <img
+              class="used-by__logo"
+              src="/assets/synergy-auto-logo.png"
+              alt="شعار Synergy Auto"
+              width="200"
+              height="200"
+            />
+            <p class="used-by__text">
+              يُستخدم بالفعل لدى Synergy Auto في الأردن — تجارة سيارات وقطع غيار وخدمات صيانة.
+            </p>
+          </div>
           <div class="cta-row reveal" data-reveal>
             <a class="btn btn--solid" href="#get">حمّل التطبيق</a>
             <a class="btn btn--ghost" href="#how">شاهد طريقة العمل</a>
@@ -1499,6 +1538,6 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
       </div>
     </footer>
 
-    <script src="/main.js?v=12" defer></script>
+    <script src="/main.js?v=13" defer></script>
   </body>
 </html>
