@@ -11,12 +11,13 @@ import tkinter as tk
 import tkinter.font as tkfont
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import arabic_reshaper
 from bidi.algorithm import get_display
 
 from brand import asset_path, get_brand, resolve_brand_id, set_brand
+from labels import render_item_label, save_pdf, save_png, write_temp_png
 from db_store import (
     DEFAULT_SEED,
     NEAR_MIN_WITHIN,
@@ -33,6 +34,17 @@ from db_store import (
     open_warehouse,
     parse_location_code,
     stock_alert_level,
+)
+from permissions import can_open_page, has_perm
+import host_server
+from client_api import RemoteStore, login_remote
+from lan_pages import (
+    build_catalog_page,
+    build_counts_page,
+    build_purchasing_page,
+    build_transfers_helpers,
+    build_users_page,
+    show_connection_dialog,
 )
 
 # Resolve brand before colors / titles are bound for the UI module.
@@ -248,24 +260,48 @@ NAV_ITEMS = (
     ("In", "↓"),
     ("Out", "↑"),
     ("Inventory", "☰"),
+    ("Catalog", "▦"),
+    ("Purchasing", "▤"),
+    ("Counts", "▥"),
     ("Reports", "▥"),
     ("Trends", "↗"),
     ("Audit", "◷"),
     ("Invoices", "▤"),
+    ("Users", "⚙"),
     ("Settings", "⚙"),
 )
 
 
 _ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+# Arabic words with spaces between them — no trailing Latin punctuation/digits.
+_ARABIC_RUN_RE = re.compile(
+    r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+"
+    r"(?:\s+[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+)*"
+)
+_PRESENTATION_RE = re.compile(r"[\uFB50-\uFDFF\uFE70-\uFEFF]")
 
-# Prefer compact, highly legible Arabic UI faces (Naskh at small sizes clips in Treeview).
+# Prefer static Arabic faces — Tk is unreliable with variable fonts (Vazirmatn VF).
 _ARABIC_FONT_CANDIDATES = (
-    "Vazirmatn",
     "PakType Naskh Basic",
     "Noto Naskh Arabic",
     "Noto Sans Arabic",
     "Droid Arabic Kufi",
+    "Vazirmatn",
     "DejaVu Sans",
+)
+
+# Tree columns that commonly hold Arabic prose — right-align for RTL readability.
+_RTL_TREE_COLS = frozenset(
+    {
+        "description",
+        "desc",
+        "location",
+        "type",
+        "item_type",
+        "supplier",
+        "notes",
+        "note",
+    }
 )
 
 try:
@@ -292,20 +328,48 @@ def contains_arabic(text: str) -> bool:
     return bool(text and _ARABIC_RE.search(text))
 
 
-def display_text(text: str) -> str:
-    """Reshape + bidi-reorder Arabic so Tk shows connected, readable glyphs."""
-    if not text or not contains_arabic(text):
-        return text
+def _reshape_run(run: str) -> str:
     try:
-        shaped = (
-            _AR_RESHAPER.reshape(text)
-            if _AR_RESHAPER is not None
-            else arabic_reshaper.reshape(text)
-        )
-        return get_display(shaped)
+        if _AR_RESHAPER is not None:
+            return _AR_RESHAPER.reshape(run)
+        return arabic_reshaper.reshape(run)
     except Exception:  # noqa: BLE001
         try:
-            return get_display(arabic_reshaper.reshape(text))
+            return arabic_reshaper.reshape(run)
+        except Exception:  # noqa: BLE001
+            return run
+
+
+def display_text(text: str) -> str:
+    """Reshape Arabic runs + bidi-reorder so Tk shows connected glyphs.
+
+    Mixed EN+AR: reshape each Arabic run in place (keep Latin order).
+    Pure Arabic: reshape + get_display for the whole string.
+    Already-shaped presentation-form text is left alone (idempotent).
+    """
+    if not text or not contains_arabic(text):
+        return text
+    # Skip if mostly presentation forms (already shaped for display)
+    letters = _ARABIC_RE.findall(text)
+    if letters and sum(1 for ch in letters if _PRESENTATION_RE.match(ch)) >= max(
+        1, len(letters) * 0.6
+    ):
+        return text
+    try:
+        has_latin = bool(re.search(r"[A-Za-z0-9]", text))
+
+        def _fix_run(match: re.Match[str]) -> str:
+            run = match.group(0)
+            shaped = _reshape_run(run)
+            # Visual order for this RTL run only — do not bidi the whole line
+            return get_display(shaped)
+
+        if has_latin:
+            return _ARABIC_RUN_RE.sub(_fix_run, text)
+        return get_display(_reshape_run(text))
+    except Exception:  # noqa: BLE001
+        try:
+            return get_display(_reshape_run(text))
         except Exception:  # noqa: BLE001
             return text
 
@@ -316,6 +380,24 @@ def arabic_ui_text(text: str) -> str:
         return ""
     cleaned = " ".join(str(text).split())
     return display_text(cleaned)
+
+
+def truncate_ui(text: str, max_chars: int) -> str:
+    """Truncate logical text, then shape — never slice presentation forms."""
+    cleaned = " ".join(str(text or "").split())
+    if len(cleaned) <= max_chars:
+        return arabic_ui_text(cleaned) if contains_arabic(cleaned) else cleaned
+    cut = cleaned[: max(0, max_chars - 1)].rstrip() + "…"
+    return arabic_ui_text(cut) if contains_arabic(cut) else cut
+
+
+def item_description_ui(item: Item) -> str:
+    """English description, or shaped Arabic fallback."""
+    eng = (item.description or "").strip()
+    if eng:
+        return arabic_ui_text(eng) if contains_arabic(eng) else eng
+    ar = (item.description_ar or "").strip()
+    return arabic_ui_text(ar) if ar else ""
 
 
 def play_error_sound(root: tk.Misc) -> None:
@@ -366,6 +448,19 @@ def _ease_in_out(t: float) -> float:
     return 1 - ((-2 * t + 2) ** 2) / 2
 
 
+def _ease_smooth(t: float) -> float:
+    """Cubic smoothstep — softer than quadratic in-out for color washes."""
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
+# Shared motion timing (desktop Tk). Longer + denser = smoother, quieter motion.
+_MOTION_FLASH = {"steps": 34, "delay_ms": 12}  # ~400ms
+_MOTION_PAGE = {"steps_in": 18, "steps_out": 28, "delay_ms": 14}
+_MOTION_PULSE = {"steps": 22, "delay_ms": 22}
+_MOTION_LOGO = {"steps": 24, "delay_ms": 20}
+
+
 class SynergyApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
@@ -376,35 +471,72 @@ class SynergyApp(tk.Tk):
         self._apply_window_icon()
         self._fit_main_window()
 
-        self.font_ui = pick_font(
-            "IBM Plex Sans",
-            "Source Sans 3",
-            "Noto Sans",
-            "Cantarell",
-            "Segoe UI",
-            "DejaVu Sans",
-        )
-        self.font_display = pick_font(
-            "IBM Plex Sans",
-            "Noto Sans Display",
-            "Source Sans 3",
-            "Cantarell",
-            "Segoe UI",
-            self.font_ui,
-        )
-        self.font_mono = pick_font(
-            "IBM Plex Mono",
-            "JetBrains Mono",
-            "Noto Sans Mono",
-            "Consolas",
-            "DejaVu Sans Mono",
-        )
-        # Compact Arabic UI face — avoids Treeview vertical clipping
+        if self.brand.id == "cthulu":
+            # Match marketing site: clear Ubuntu UI type
+            self.font_ui = pick_font(
+                "Ubuntu",
+                "Ubuntu Sans",
+                "Noto Sans",
+                "Cantarell",
+                "Segoe UI",
+                "DejaVu Sans",
+            )
+            self.font_display = pick_font(
+                "Ubuntu",
+                "Ubuntu Sans",
+                "Noto Sans",
+                "Cantarell",
+                "Segoe UI",
+                self.font_ui,
+            )
+            self.font_mono = pick_font(
+                "Ubuntu Mono",
+                "Noto Sans Mono",
+                "Consolas",
+                "DejaVu Sans Mono",
+            )
+        else:
+            self.font_ui = pick_font(
+                "IBM Plex Sans",
+                "Source Sans 3",
+                "Noto Sans",
+                "Cantarell",
+                "Segoe UI",
+                "DejaVu Sans",
+            )
+            self.font_display = pick_font(
+                "IBM Plex Sans",
+                "Noto Sans Display",
+                "Source Sans 3",
+                "Cantarell",
+                "Segoe UI",
+                self.font_ui,
+            )
+            self.font_mono = pick_font(
+                "IBM Plex Mono",
+                "JetBrains Mono",
+                "Noto Sans Mono",
+                "Consolas",
+                "DejaVu Sans Mono",
+            )
+        # Static Arabic UI face when available (Tk + variable fonts are flaky)
         self.font_ar = pick_font(*_ARABIC_FONT_CANDIDATES, self.font_ui)
         self._brand_clicks = 0
 
-        self.store: WarehouseStore | None = None
+        self.store: WarehouseStore | RemoteStore | None = None
+        self.session_user = None
+        self.session_perms: set[str] = set()
+        self._lan_mode = False
         self.mode = tk.StringVar(value="Inventory")
+        self.inv_location_filter = tk.StringVar(value="")
+        self.inv_type_filter = tk.StringVar(value="")
+        self.inv_alert_filter = tk.StringVar(value="")
+        self.inv_category_filter = tk.StringVar(value="")
+        self.inv_supplier_filter = tk.StringVar(value="")
+        self._cat_name_by_id: dict[int, str] = {}
+        self._sup_name_by_id: dict[int, str] = {}
+        self._cat_id_by_label: dict[str, int] = {}
+        self._sup_id_by_label: dict[str, int] = {}
         self.out_reason = tk.StringVar(value="Selling")
         self.qty_var = tk.StringVar(value="1")
         self.status_var = tk.StringVar(value="Starting…")
@@ -452,7 +584,6 @@ class SynergyApp(tk.Tk):
         self._bind_events()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(50, self._boot)
-        self.after(120, self._animate_startup)
 
     # --- Boot / lifecycle ---
     def _apply_window_icon(self) -> None:
@@ -510,31 +641,397 @@ class SynergyApp(tk.Tk):
                 return None
 
     def _boot(self) -> None:
-        try:
-            self.store = open_warehouse(DEFAULT_SEED if DEFAULT_SEED.exists() else None)
-            count = self.store.item_count()
-            if count == 0:
-                self.status_var.set("Empty warehouse — import a seed workbook in Settings.")
-            else:
+        while True:
+            choice = show_connection_dialog(self)
+            if choice is None:
+                self.destroy()
+                return
+            try:
+                if choice == "offline":
+                    self._lan_mode = False
+                    self.store = open_warehouse(DEFAULT_SEED if DEFAULT_SEED.exists() else None)
+                    # Offline still gets local users table for future host promote
+                    if hasattr(self.store, "ensure_admin"):
+                        self.store.ensure_admin("admin", "admin")
+                    self.session_user = None
+                    self.session_perms = set()
+                    self.db_path_var.set(str(self.store.path))
+                else:
+                    url, username, password = choice
+                    session = login_remote(url, username, password)
+                    self._lan_mode = True
+                    self.session_user = session.user
+                    self.session_perms = session.permissions
+                    self.store = RemoteStore(
+                        session.base_url, session.token, session.user, session.permissions
+                    )
+                    self.db_path_var.set(self.store.path)
+                break
+            except InventoryError as exc:
+                messagebox.showerror(APP_TITLE, str(exc), parent=self)
+                self.status_var.set("Failed to open warehouse.")
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror(APP_TITLE, f"Connection failed:\n{exc}", parent=self)
+                self.status_var.set("Failed to connect.")
+
+        count = self.store.item_count() if self.store else 0
+        who = f" · {self.session_user.username}" if self.session_user else " · offline"
+        if count == 0:
+            self.status_var.set(f"Empty warehouse{who} — import or receive stock.")
+        else:
+            try:
                 alerts = self.store.list_stock_alerts()
                 zero = sum(1 for a in alerts if a.level == "zero")
                 below = sum(1 for a in alerts if a.level == "below_min")
                 near = sum(1 for a in alerts if a.level == "near")
                 if alerts:
                     self.status_var.set(
-                        f"Ready · {count} items · stock alerts: "
-                        f"{zero} zero · {below} ≤ min · {near} near (+{NEAR_MIN_WITHIN})"
+                        f"Ready{who} · {count} items · alerts "
+                        f"{zero}/{below}/{near}"
                     )
                 else:
-                    self.status_var.set(f"Ready · {count} items encrypted at rest")
-            self.db_path_var.set(str(self.store.path))
-        except InventoryError as exc:
-            messagebox.showerror(APP_TITLE, str(exc), parent=self)
-            self.status_var.set("Failed to open warehouse database.")
-        self._set_mode("Inventory")
+                    self.status_var.set(f"Ready{who} · {count} items")
+            except Exception:
+                self.status_var.set(f"Ready{who} · {count} items")
+        self._refresh_nav_permissions()
+        start_page = "Dashboard" if self._can_page("Dashboard") else "Inventory"
+        if not self._can_page(start_page):
+            for name, _ in NAV_ITEMS:
+                if self._can_page(name):
+                    start_page = name
+                    break
+        self._set_mode(start_page)
         self._focus_scan()
+        self.after(80, self._animate_startup)
+        if not self._lan_mode:
+            self.after(220, self._maybe_first_run_wizard)
+
+    def _maybe_first_run_wizard(self) -> None:
+        if self._lan_mode or not self.store or isinstance(self.store, RemoteStore):
+            return
+        if not hasattr(self.store, "get_meta"):
+            return
+        try:
+            done = self.store.get_meta("first_run_done", "")
+        except Exception:
+            return
+        if done:
+            return
+        needs = False
+        try:
+            needs = bool(self.store.needs_seed()) or self.store.item_count() == 0
+        except Exception:
+            needs = True
+        self._run_first_run_wizard(empty_vault=needs)
+
+    def _run_first_run_wizard(self, *, empty_vault: bool = False) -> None:
+        """Offline onboarding: password → optional import → tips → done."""
+        if not self.store:
+            return
+        step = {"n": 1}
+        password_set = {"ok": False}
+        skip_forever = tk.BooleanVar(value=False)
+
+        win, body, footer, preferred_w = self._open_action_modal(
+            "Welcome — first-run setup", 520, 360
+        )
+        content = tk.Frame(body, bg=C["surface"])
+        content.pack(fill=tk.BOTH, expand=True)
+        status = tk.StringVar(value="")
+
+        def _clear() -> None:
+            for child in content.winfo_children():
+                child.destroy()
+            for child in footer.winfo_children():
+                child.destroy()
+
+        def _finish(mark_done: bool) -> None:
+            if mark_done and hasattr(self.store, "set_meta"):
+                try:
+                    self.store.set_meta("first_run_done", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                except Exception:
+                    pass
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+
+        def _render() -> None:
+            _clear()
+            n = step["n"]
+            if n == 1:
+                tk.Label(
+                    content,
+                    text="Welcome",
+                    font=(self.font_ui, 12, "bold"),
+                    fg=C["ink"],
+                    bg=C["surface"],
+                    anchor="w",
+                ).pack(anchor="w")
+                tip = (
+                    "Change the default admin password before you add stock or share this PC."
+                    if hasattr(self.store, "list_users")
+                    else "Set up your offline warehouse."
+                )
+                tk.Label(
+                    content,
+                    text=tip,
+                    font=(self.font_ui, 10),
+                    fg=C["muted"],
+                    bg=C["surface"],
+                    wraplength=460,
+                    justify="left",
+                    anchor="w",
+                ).pack(anchor="w", pady=(8, 0))
+                pw_frame = tk.Frame(content, bg=C["surface"])
+                pw_frame.pack(fill=tk.X, pady=(14, 0))
+                tk.Label(
+                    pw_frame, text="New admin password", font=(self.font_ui, 9),
+                    fg=C["muted"], bg=C["surface"],
+                ).pack(anchor="w")
+                pw_var = tk.StringVar()
+                pw_entry = tk.Entry(
+                    pw_frame, textvariable=pw_var, show="•",
+                    font=(self.font_ui, 11), bg=C["bg"], fg=C["ink"],
+                    relief="flat", highlightthickness=1,
+                    highlightbackground=C["line"], insertbackground=C["blue"],
+                )
+                pw_entry.pack(fill=tk.X, pady=(4, 0), ipady=5)
+                tk.Label(
+                    pw_frame, text="Confirm password", font=(self.font_ui, 9),
+                    fg=C["muted"], bg=C["surface"],
+                ).pack(anchor="w", pady=(10, 0))
+                pw2_var = tk.StringVar()
+                tk.Entry(
+                    pw_frame, textvariable=pw2_var, show="•",
+                    font=(self.font_ui, 11), bg=C["bg"], fg=C["ink"],
+                    relief="flat", highlightthickness=1,
+                    highlightbackground=C["line"], insertbackground=C["blue"],
+                ).pack(fill=tk.X, pady=(4, 0), ipady=5)
+                tk.Label(
+                    content, textvariable=status, font=(self.font_ui, 9),
+                    fg=C["err"], bg=C["surface"], wraplength=460, anchor="w",
+                ).pack(anchor="w", pady=(8, 0))
+
+                def _next_pw() -> None:
+                    a, b = pw_var.get().strip(), pw2_var.get().strip()
+                    if not a:
+                        status.set("Enter a password (or Skip).")
+                        return
+                    if a != b:
+                        status.set("Passwords do not match.")
+                        return
+                    if len(a) < 4:
+                        status.set("Use at least 4 characters.")
+                        return
+                    try:
+                        users = self.store.list_users() if hasattr(self.store, "list_users") else []
+                        admin = next((u for u in users if u.username.lower() == "admin"), None)
+                        if admin is None and hasattr(self.store, "ensure_admin"):
+                            self.store.ensure_admin("admin", a)
+                        elif admin is not None and hasattr(self.store, "reset_user_password"):
+                            self.store.reset_user_password(admin.id, a)
+                        password_set["ok"] = True
+                        status.set("")
+                        step["n"] = 2
+                        _render()
+                    except Exception as exc:  # noqa: BLE001
+                        status.set(str(exc))
+
+                def _skip_pw() -> None:
+                    step["n"] = 2
+                    _render()
+
+                self._primary_btn(footer, "Continue", _next_pw).pack(side=tk.RIGHT)
+                self._secondary_btn(footer, "Skip", _skip_pw).pack(side=tk.RIGHT, padx=(0, 8))
+                tk.Checkbutton(
+                    footer,
+                    text="Don't show again",
+                    variable=skip_forever,
+                    font=(self.font_ui, 9),
+                    fg=C["muted"],
+                    bg=C["surface"],
+                    activebackground=C["surface"],
+                    selectcolor=C["bg"],
+                    highlightthickness=0,
+                ).pack(side=tk.LEFT)
+
+                def _cancel() -> None:
+                    # Skip forever only after password is set (plan) or later steps.
+                    mark = bool(skip_forever.get() and (password_set["ok"] or step["n"] > 1))
+                    _finish(mark_done=mark)
+
+                self._secondary_btn(footer, "Cancel", _cancel).pack(side=tk.LEFT, padx=(12, 0))
+                pw_entry.focus_set()
+                self._finish_action_modal(win, preferred_w=preferred_w, body=body, footer=footer)
+                return
+
+            if n == 2:
+                tk.Label(
+                    content,
+                    text="Import seed workbook",
+                    font=(self.font_ui, 12, "bold"),
+                    fg=C["ink"],
+                    bg=C["surface"],
+                    anchor="w",
+                ).pack(anchor="w")
+                msg = (
+                    "Load an Excel sheet of SKUs now, or skip and add items later."
+                    if empty_vault
+                    else "Optional: sync or re-import from a workbook. You can also skip."
+                )
+                tk.Label(
+                    content,
+                    text=msg,
+                    font=(self.font_ui, 10),
+                    fg=C["muted"],
+                    bg=C["surface"],
+                    wraplength=460,
+                    justify="left",
+                    anchor="w",
+                ).pack(anchor="w", pady=(8, 0))
+                tk.Label(
+                    content, textvariable=status, font=(self.font_ui, 9),
+                    fg=C["ok"], bg=C["surface"], wraplength=460, anchor="w",
+                ).pack(anchor="w", pady=(8, 0))
+
+                def _import() -> None:
+                    seed = self._pick_workbook(
+                        title=f"{APP_TITLE} — import seed workbook",
+                        initial=DEFAULT_SEED if DEFAULT_SEED.exists() else None,
+                    )
+                    if seed is None:
+                        return
+                    try:
+                        if empty_vault or self.store.item_count() == 0:
+                            n_rows = self.store.import_seed_workbook(seed, replace=False)
+                        else:
+                            n_rows = self.store.sync_master_from_workbook(seed)
+                        status.set(f"Imported / synced {n_rows} row(s) from {seed.name}")
+                        self._reload_table()
+                        self._reload_dashboard()
+                    except Exception as exc:  # noqa: BLE001
+                        status.set("")
+                        messagebox.showerror(APP_TITLE, str(exc), parent=win)
+
+                def _next() -> None:
+                    step["n"] = 3
+                    _render()
+
+                self._primary_btn(footer, "Next", _next).pack(side=tk.RIGHT)
+                self._secondary_btn(footer, "Import…", _import).pack(side=tk.RIGHT, padx=(0, 8))
+                self._secondary_btn(footer, "Skip", _next).pack(side=tk.RIGHT, padx=(0, 8))
+                self._finish_action_modal(win, preferred_w=preferred_w, body=body, footer=footer)
+                return
+
+            if n == 3:
+                tk.Label(
+                    content,
+                    text="Stock tips",
+                    font=(self.font_ui, 12, "bold"),
+                    fg=C["ink"],
+                    bg=C["surface"],
+                    anchor="w",
+                ).pack(anchor="w")
+                tk.Label(
+                    content,
+                    text="Set minimum stock on SKUs so lows show on the Dashboard, "
+                    "and print barcode labels from Inventory when you are ready.",
+                    font=(self.font_ui, 10),
+                    fg=C["muted"],
+                    bg=C["surface"],
+                    wraplength=460,
+                    justify="left",
+                    anchor="w",
+                ).pack(anchor="w", pady=(8, 0))
+
+                def _open_inv() -> None:
+                    try:
+                        win.destroy()
+                    except tk.TclError:
+                        pass
+                    if hasattr(self.store, "set_meta"):
+                        try:
+                            self.store.set_meta(
+                                "first_run_done",
+                                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            )
+                        except Exception:
+                            pass
+                    if self._can_page("Inventory"):
+                        self._set_mode("Inventory")
+
+                def _next() -> None:
+                    step["n"] = 4
+                    _render()
+
+                self._primary_btn(footer, "Next", _next).pack(side=tk.RIGHT)
+                self._secondary_btn(footer, "Open Inventory", _open_inv).pack(
+                    side=tk.RIGHT, padx=(0, 8)
+                )
+                self._finish_action_modal(win, preferred_w=preferred_w, body=body, footer=footer)
+                return
+
+            # Step 4 — done
+            tk.Label(
+                content,
+                text="You're set",
+                font=(self.font_ui, 12, "bold"),
+                fg=C["ink"],
+                bg=C["surface"],
+                anchor="w",
+            ).pack(anchor="w")
+            tk.Label(
+                content,
+                text="Receive stock with In, sell or issue with Out, and use Purchasing "
+                "→ Draft PO from lows when inventory dips below minimums.",
+                font=(self.font_ui, 10),
+                fg=C["muted"],
+                bg=C["surface"],
+                wraplength=460,
+                justify="left",
+                anchor="w",
+            ).pack(anchor="w", pady=(8, 0))
+            self._primary_btn(footer, "Done", lambda: _finish(True)).pack(side=tk.RIGHT)
+            self._finish_action_modal(win, preferred_w=preferred_w, body=body, footer=footer)
+
+        def _on_close() -> None:
+            # Closing the window mid-wizard: honor don't-show if password already set
+            mark = skip_forever.get() and (password_set["ok"] or step["n"] > 1)
+            _finish(mark_done=mark)
+
+        win.protocol("WM_DELETE_WINDOW", _on_close)
+        _render()
+
+    def _can_page(self, page: str) -> bool:
+        if not self._lan_mode or not self.session_user:
+            # Offline: hide Users unless store has user admin locally; allow all ops pages
+            if page == "Users":
+                return bool(self.store and hasattr(self.store, "list_users"))
+            return True
+        return can_open_page(self.session_user.role, page)
+
+    def _can_perm(self, perm: str) -> bool:
+        if not self._lan_mode or not self.session_user:
+            return True
+        return has_perm(self.session_user.role, perm)
+
+    def _refresh_nav_permissions(self) -> None:
+        for name, row in self._nav_buttons.items():
+            allowed = self._can_page(name)
+            try:
+                if allowed:
+                    row.pack(fill=tk.X, pady=2, padx=4)
+                else:
+                    row.pack_forget()
+            except tk.TclError:
+                pass
 
     def _on_close(self) -> None:
+        try:
+            host_server.stop()
+        except Exception:  # noqa: BLE001
+            pass
         if self.store:
             try:
                 self.store.close()
@@ -548,14 +1045,19 @@ class SynergyApp(tk.Tk):
             style.theme_use("clam")
         except tk.TclError:
             pass
-        # Arabic glyphs need taller rows; Vazirmatn @11 ≈ 47px linespace
-        tree_font = self.font_ar if self.font_ar else self.font_ui
+        tree_font = self.font_ar or self.font_ui
+        try:
+            metrics = tkfont.Font(family=tree_font, size=11, root=self).metrics("linespace")
+            pad = 18 if self.brand.polish else 14
+            row_h = max(36 if self.brand.polish else 32, int(metrics) + pad)
+        except tk.TclError:
+            row_h = 42 if self.brand.polish else 40
         style.configure(
             "Inventory.Treeview",
             background=C["surface"],
             fieldbackground=C["surface"],
             foreground=C["ink"],
-            rowheight=48,
+            rowheight=row_h,
             borderwidth=0,
             relief="flat",
             font=(tree_font, 11),
@@ -565,9 +1067,10 @@ class SynergyApp(tk.Tk):
             style.configure("Inventory.Treeview.Separator", background=C["line_strong"])
         except tk.TclError:
             pass
+        heading_bg = C["surface_2"] if self.brand.polish else C["bg"]
         style.configure(
             "Inventory.Treeview.Heading",
-            background=C["bg"],
+            background=heading_bg,
             foreground=C["muted"],
             relief="flat",
             borderwidth=0,
@@ -605,7 +1108,10 @@ class SynergyApp(tk.Tk):
         style.map(
             "Inventory.Treeview.Heading",
             relief=[("active", "flat"), ("!active", "flat")],
-            background=[("active", C["surface_2"]), ("!active", C["bg"])],
+            background=[
+                ("active", C["surface_2"]),
+                ("!active", heading_bg),
+            ],
         )
         # Arrow-free ttk fallback (used only if ModernScrollbar isn't wired)
         style.layout(
@@ -679,9 +1185,9 @@ class SynergyApp(tk.Tk):
         start: str,
         end: str,
         *,
-        steps: int = 24,
-        delay_ms: int = 22,
-        ease=_ease_in_out,
+        steps: int = 28,
+        delay_ms: int = 14,
+        ease=_ease_smooth,
         on_done=None,
     ) -> None:
         self._cancel_anim(key)
@@ -699,6 +1205,10 @@ class SynergyApp(tk.Tk):
 
         tick(0)
 
+    def _quiet_flash_color(self, peak: str, rest: str, *, amount: float = 0.45) -> str:
+        """Blend peak toward rest so flashes don't slam full accent."""
+        return _lerp_color(rest, peak, amount)
+
     def _flash_widget(
         self,
         key: str,
@@ -707,9 +1217,13 @@ class SynergyApp(tk.Tk):
         flash: str = C["blue_soft"],
         rest: str = C["surface"],
         attr: str = "bg",
-        steps: int = 26,
-        delay_ms: int = 24,
+        steps: int | None = None,
+        delay_ms: int | None = None,
     ) -> None:
+        steps = _MOTION_FLASH["steps"] if steps is None else steps
+        delay_ms = _MOTION_FLASH["delay_ms"] if delay_ms is None else delay_ms
+        soft = self._quiet_flash_color(flash, rest)
+
         def apply(color: str) -> None:
             try:
                 widget.configure(**{attr: color})
@@ -717,7 +1231,7 @@ class SynergyApp(tk.Tk):
                 pass
 
         self._animate_color(
-            key, apply, flash, rest, steps=steps, delay_ms=delay_ms, ease=_ease_in_out
+            key, apply, soft, rest, steps=steps, delay_ms=delay_ms, ease=_ease_smooth
         )
 
     def _animate_startup(self) -> None:
@@ -726,13 +1240,13 @@ class SynergyApp(tk.Tk):
             self.scan_card,
             flash=C["blue_soft"],
             rest=C["surface"],
-            steps=30,
-            delay_ms=24,
         )
         self._pulse_scan_border()
 
     def _pulse_scan_border(self) -> None:
-        colors = [C["line"], C["blue"], C["line"]]
+        # Soft blue edge, not full brand blue
+        soft_edge = self._quiet_flash_color(C["blue"], C["line"], amount=0.55)
+        colors = [C["line"], soft_edge, C["line"]]
         self._cancel_anim("scan_pulse")
 
         def apply(color: str) -> None:
@@ -751,9 +1265,9 @@ class SynergyApp(tk.Tk):
                 apply,
                 colors[idx],
                 colors[idx + 1],
-                steps=16,
-                delay_ms=26,
-                ease=_ease_in_out,
+                steps=_MOTION_PULSE["steps"],
+                delay_ms=_MOTION_PULSE["delay_ms"],
+                ease=_ease_smooth,
                 on_done=lambda idx=idx: run(idx + 1),
             )
 
@@ -765,18 +1279,31 @@ class SynergyApp(tk.Tk):
         # Soft dim veil
         veil = tk.Frame(self._loading, bg=C["blue_soft"])
         veil.place(relx=0, rely=0, relwidth=1, relheight=1)
-        card_shell = tk.Frame(self._loading, bg=C["shadow"])
-        card_shell.place(relx=0.5, rely=0.42, anchor="center")
-        card = tk.Frame(
-            card_shell,
-            bg=C["surface"],
-            highlightbackground=C["line"],
-            highlightthickness=1,
-            padx=32,
-            pady=24,
-        )
-        card.pack(padx=(0, 1), pady=(0, 2))
-        tk.Frame(card, bg=C["blue"], height=3).pack(fill=tk.X, pady=(0, 14))
+        if self.brand.polish:
+            card_shell = tk.Frame(self._loading, bg=C["bg"])
+            card_shell.place(relx=0.5, rely=0.42, anchor="center")
+            card = tk.Frame(
+                card_shell,
+                bg=C["surface"],
+                highlightbackground=C["line"],
+                highlightthickness=1,
+                padx=32,
+                pady=24,
+            )
+            card.pack()
+        else:
+            card_shell = tk.Frame(self._loading, bg=C["shadow"])
+            card_shell.place(relx=0.5, rely=0.42, anchor="center")
+            card = tk.Frame(
+                card_shell,
+                bg=C["surface"],
+                highlightbackground=C["line"],
+                highlightthickness=1,
+                padx=32,
+                pady=24,
+            )
+            card.pack(padx=(0, 1), pady=(0, 2))
+            tk.Frame(card, bg=C["blue"], height=3).pack(fill=tk.X, pady=(0, 14))
         self._loading_canvas = tk.Canvas(
             card,
             width=56,
@@ -817,22 +1344,31 @@ class SynergyApp(tk.Tk):
         if not self.winfo_exists() or not hasattr(self, "_scan_live_dot"):
             return
         state = getattr(self, "_live_dot_on", True)
-        color = C["ok"] if state else C["ok_soft"]
+        # Soften off-state so the blink isn't harsh
+        color = C["ok"] if state else self._quiet_flash_color(C["ok"], C["ok_soft"], amount=0.35)
         try:
             self._scan_live_dot.itemconfigure("dot", fill=color, outline=color)
         except tk.TclError:
             return
         self._live_dot_on = not state
-        self.after(700, self._pulse_live_dot)
+        self.after(900, self._pulse_live_dot)
 
     def _pulse_scan_focus(self, focused: bool) -> None:
         try:
             if focused:
-                self.scan_card.configure(highlightbackground=C["blue"])
-                self.scan_entry.configure(bg=C["blue_soft"])
+                if not self.brand.polish:
+                    self.scan_card.configure(highlightbackground=C["blue"])
+                self.scan_entry.configure(
+                    bg=C["blue_soft"],
+                    highlightbackground=C["blue"],
+                )
             else:
-                self.scan_card.configure(highlightbackground=C["line"])
-                self.scan_entry.configure(bg=C["surface_2"])
+                if not self.brand.polish:
+                    self.scan_card.configure(highlightbackground=C["line"])
+                self.scan_entry.configure(
+                    bg=C["surface_2"],
+                    highlightbackground=C["line"],
+                )
         except tk.TclError:
             pass
 
@@ -842,11 +1378,30 @@ class SynergyApp(tk.Tk):
         if not hasattr(self, "_progress_fill"):
             return
         if not show:
+            # Ease width to 0 instead of snapping
             try:
-                self._progress_fill.place_configure(relwidth=0)
-                self._progress_fill.configure(bg=C["blue"])
-            except tk.TclError:
-                pass
+                current = float(self._progress_fill.place_info().get("relwidth") or 0)
+            except (tk.TclError, TypeError, ValueError):
+                current = 0.0
+
+            def fade_out(i: int = 0, start: float = current) -> None:
+                steps = 16
+                if i >= steps:
+                    try:
+                        self._progress_fill.place_configure(relwidth=0)
+                        self._progress_fill.configure(bg=C["blue"])
+                    except tk.TclError:
+                        pass
+                    self._anim_jobs.pop("progress_bar", None)
+                    return
+                t = _ease_smooth(i / max(1, steps - 1))
+                try:
+                    self._progress_fill.place_configure(relwidth=max(0.0, start * (1.0 - t)))
+                except tk.TclError:
+                    return
+                self._anim_jobs["progress_bar"] = self.after(14, lambda: fade_out(i + 1, start))
+
+            fade_out()
             return
 
         def tick(step: int = 0) -> None:
@@ -856,20 +1411,23 @@ class SynergyApp(tk.Tk):
                     self._progress_fill.configure(bg=C["blue_glow"])
                 except tk.TclError:
                     pass
-                self.after(120, lambda: self._run_progress_bar(show=False))
+                self.after(160, lambda: self._run_progress_bar(show=False))
                 return
-            # Ease out toward ~85% while loading, then finish on hide
-            t = min(1.0, step / 28)
-            width = 0.12 + 0.72 * _ease_out(t)
+            # Ease toward ~88% while loading, then finish on hide
+            t = min(1.0, step / 36)
+            width = 0.10 + 0.78 * _ease_out(t)
             try:
-                self._progress_fill.configure(bg=C["blue"] if step % 2 == 0 else C["blue_glow"])
+                # Gentle glow pulse without harsh alternating frames
+                mix = 0.35 + 0.65 * abs((step % 24) / 12.0 - 1.0)
+                self._progress_fill.configure(bg=_lerp_color(C["blue"], C["blue_glow"], mix))
                 self._progress_fill.place_configure(relwidth=width)
             except tk.TclError:
                 return
-            self._anim_jobs["progress_bar"] = self.after(28, lambda: tick(step + 1))
+            self._anim_jobs["progress_bar"] = self.after(22, lambda: tick(step + 1))
 
         try:
-            self._progress_fill.place_configure(relwidth=0.08)
+            self._progress_fill.place_configure(relwidth=0.06)
+            self._progress_fill.configure(bg=C["blue"])
         except tk.TclError:
             return
         tick(0)
@@ -923,9 +1481,9 @@ class SynergyApp(tk.Tk):
             outline=C["blue_soft"],
             width=3,
         )
-        self._loading_angle = (self._loading_angle + 16) % 360
+        self._loading_angle = (self._loading_angle + 10) % 360
         self._cancel_anim("page_loader")
-        self._anim_jobs["page_loader"] = self.after(22, self._spin_page_loader)
+        self._anim_jobs["page_loader"] = self.after(28, self._spin_page_loader)
 
     def _hide_page_loading(self, token: int | None = None) -> None:
         if token is not None and token != self._loading_token:
@@ -936,22 +1494,23 @@ class SynergyApp(tk.Tk):
             self._loading.place_forget()
         except tk.TclError:
             pass
-        # Finish the progress rail sweep
+        # Finish the progress rail sweep, then ease out
         try:
             self._progress_fill.place_configure(relwidth=1.0)
             self._progress_fill.configure(bg=C["blue_glow"])
         except tk.TclError:
             pass
-        self.after(140, lambda: self._run_progress_bar(show=False))
+        self.after(180, lambda: self._run_progress_bar(show=False))
 
     def _animate_page_switch(self, page: tk.Frame) -> None:
-        # Soft wash under the loading overlay
+        # Soft wash under the loading overlay — quieter mid tone, longer ease-out
+        self._cancel_anim("page_switch")
         try:
             start = page.cget("bg") or C["bg"]
         except tk.TclError:
             start = C["bg"]
-        mid = C["blue_soft"]
         rest = C["bg"]
+        mid = self._quiet_flash_color(C["blue_soft"], rest, amount=0.55)
 
         def apply(color: str) -> None:
             try:
@@ -965,9 +1524,9 @@ class SynergyApp(tk.Tk):
                 apply,
                 mid,
                 rest,
-                steps=22,
-                delay_ms=20,
-                ease=_ease_in_out,
+                steps=_MOTION_PAGE["steps_out"],
+                delay_ms=_MOTION_PAGE["delay_ms"],
+                ease=_ease_smooth,
             )
 
         apply(start)
@@ -976,19 +1535,22 @@ class SynergyApp(tk.Tk):
             apply,
             start,
             mid,
-            steps=14,
-            delay_ms=18,
-            ease=_ease_in_out,
+            steps=_MOTION_PAGE["steps_in"],
+            delay_ms=_MOTION_PAGE["delay_ms"],
+            ease=_ease_smooth,
             on_done=go_rest,
         )
 
     def _panel_flash(self, panel: dict, *, error: bool = False) -> None:
         end = C["err_bg"] if error else C["bg"]
-        flash = C["err_bg"] if error else C["blue_soft"]
+        peak = C["err_bg"] if error else C["blue_soft"]
+        flash = self._quiet_flash_color(peak, end, amount=0.5 if error else 0.4)
         targets = [panel["shell"], panel["body"]]
         canvas = panel.get("canvas")
         if canvas is not None:
             targets.append(canvas)
+        anim_key = panel.get("anim_key", "panel")
+        self._cancel_anim(anim_key)
 
         def apply(color: str) -> None:
             for widget in targets:
@@ -1004,13 +1566,13 @@ class SynergyApp(tk.Tk):
 
         apply(flash)
         self._animate_color(
-            panel.get("anim_key", "panel"),
+            anim_key,
             apply,
             flash,
             end,
-            steps=26,
-            delay_ms=24,
-            ease=_ease_in_out,
+            steps=_MOTION_FLASH["steps"],
+            delay_ms=_MOTION_FLASH["delay_ms"],
+            ease=_ease_smooth,
         )
 
     def _tint_tree(self, widget, color: str) -> None:
@@ -1077,15 +1639,16 @@ class SynergyApp(tk.Tk):
         """
         cols = list(tree.cget("columns") or ())
         for i, col in enumerate(cols):
+            cell_anchor = "e" if str(col).lower() in _RTL_TREE_COLS else "center"
             try:
                 tree.heading(col, anchor="center")
             except tk.TclError:
                 pass
             try:
-                tree.column(col, anchor="center", separator=(i < len(cols) - 1))
+                tree.column(col, anchor=cell_anchor, separator=(i < len(cols) - 1))
             except tk.TclError:
                 try:
-                    tree.column(col, anchor="center")
+                    tree.column(col, anchor=cell_anchor)
                 except tk.TclError:
                     pass
                 break  # older Tk without -separator
@@ -1250,6 +1813,9 @@ class SynergyApp(tk.Tk):
         self.sidebar.pack(side=tk.LEFT, fill=tk.Y)
         self.sidebar.pack_propagate(False)
         self._build_sidebar(self.sidebar)
+        if self.brand.polish:
+            # Hairline edge so the white rail separates from content
+            tk.Frame(root, bg=C["line"], width=1).pack(side=tk.LEFT, fill=tk.Y)
 
         main = tk.Frame(root, bg=C["bg"])
         main.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -1317,51 +1883,93 @@ class SynergyApp(tk.Tk):
         # Global scan strip (hidden on Inventory / Reports — search there is enough)
         self.scan_bar = tk.Frame(main, bg=C["bg"], padx=28)
         self.scan_bar.pack(fill=tk.X, pady=(0, 8))
-        self.scan_card = tk.Frame(
-            self.scan_bar,
-            bg=C["surface"],
-            highlightbackground=C["line"],
-            highlightthickness=1,
-        )
-        self.scan_card.pack(fill=tk.X)
-        tk.Frame(self.scan_card, bg=C["blue"], height=3).pack(fill=tk.X)
-        scan_inner = tk.Frame(self.scan_card, bg=C["surface"], padx=16, pady=14)
-        scan_inner.pack(fill=tk.X)
-        scan_head = tk.Frame(scan_inner, bg=C["surface"])
-        scan_head.pack(fill=tk.X)
-        live = tk.Frame(scan_head, bg=C["surface"])
-        live.pack(side=tk.LEFT)
-        self._scan_live_dot = tk.Canvas(
-            live, width=10, height=10, bg=C["surface"], highlightthickness=0, bd=0
-        )
-        self._scan_live_dot.pack(side=tk.LEFT, padx=(0, 8))
-        self._scan_live_dot.create_oval(1, 1, 9, 9, fill=C["ok"], outline=C["ok"], tags="dot")
-        tk.Label(
-            live,
-            text="Scan",
-            font=(self.font_ui, 12, "bold"),
-            fg=C["ink"],
-            bg=C["surface"],
-        ).pack(side=tk.LEFT)
-        tk.Label(
-            scan_head,
-            text="Sys SKU  ·  LOC:shelf  ·  scanner sends Enter",
-            font=(self.font_ui, 9),
-            fg=C["muted"],
-            bg=C["surface"],
-        ).pack(side=tk.LEFT, padx=(10, 0))
-        self.scan_entry = tk.Entry(
-            scan_inner,
-            font=(self.font_mono, 15),
-            bg=C["surface_2"],
-            fg=C["ink"],
-            relief="flat",
-            highlightthickness=2,
-            highlightbackground=C["line"],
-            highlightcolor=C["blue"],
-            insertbackground=C["blue"],
-        )
-        self.scan_entry.pack(fill=tk.X, pady=(12, 0), ipady=11)
+        if self.brand.polish:
+            # Quiet field — no industrial card / blue top rail
+            self.scan_card = tk.Frame(self.scan_bar, bg=C["bg"])
+            self.scan_card.pack(fill=tk.X)
+            scan_inner = tk.Frame(self.scan_card, bg=C["bg"], padx=0, pady=4)
+            scan_inner.pack(fill=tk.X)
+            scan_head = tk.Frame(scan_inner, bg=C["bg"])
+            scan_head.pack(fill=tk.X)
+            live = tk.Frame(scan_head, bg=C["bg"])
+            live.pack(side=tk.LEFT)
+            self._scan_live_dot = tk.Canvas(
+                live, width=10, height=10, bg=C["bg"], highlightthickness=0, bd=0
+            )
+            self._scan_live_dot.pack(side=tk.LEFT, padx=(0, 8))
+            self._scan_live_dot.create_oval(1, 1, 9, 9, fill=C["ok"], outline=C["ok"], tags="dot")
+            tk.Label(
+                live,
+                text="Scan",
+                font=(self.font_ui, 11, "bold"),
+                fg=C["blue"],
+                bg=C["bg"],
+            ).pack(side=tk.LEFT)
+            tk.Label(
+                scan_head,
+                text="Sys SKU  ·  LOC:shelf  ·  scanner sends Enter",
+                font=(self.font_ui, 9),
+                fg=C["muted"],
+                bg=C["bg"],
+            ).pack(side=tk.LEFT, padx=(10, 0))
+            self.scan_entry = tk.Entry(
+                scan_inner,
+                font=(self.font_mono, 14),
+                bg=C["surface_2"],
+                fg=C["ink"],
+                relief="flat",
+                highlightthickness=1,
+                highlightbackground=C["line"],
+                highlightcolor=C["blue"],
+                insertbackground=C["blue"],
+            )
+            self.scan_entry.pack(fill=tk.X, pady=(10, 0), ipady=10)
+        else:
+            self.scan_card = tk.Frame(
+                self.scan_bar,
+                bg=C["surface"],
+                highlightbackground=C["line"],
+                highlightthickness=1,
+            )
+            self.scan_card.pack(fill=tk.X)
+            tk.Frame(self.scan_card, bg=C["blue"], height=3).pack(fill=tk.X)
+            scan_inner = tk.Frame(self.scan_card, bg=C["surface"], padx=16, pady=14)
+            scan_inner.pack(fill=tk.X)
+            scan_head = tk.Frame(scan_inner, bg=C["surface"])
+            scan_head.pack(fill=tk.X)
+            live = tk.Frame(scan_head, bg=C["surface"])
+            live.pack(side=tk.LEFT)
+            self._scan_live_dot = tk.Canvas(
+                live, width=10, height=10, bg=C["surface"], highlightthickness=0, bd=0
+            )
+            self._scan_live_dot.pack(side=tk.LEFT, padx=(0, 8))
+            self._scan_live_dot.create_oval(1, 1, 9, 9, fill=C["ok"], outline=C["ok"], tags="dot")
+            tk.Label(
+                live,
+                text="Scan",
+                font=(self.font_ui, 12, "bold"),
+                fg=C["ink"],
+                bg=C["surface"],
+            ).pack(side=tk.LEFT)
+            tk.Label(
+                scan_head,
+                text="Sys SKU  ·  LOC:shelf  ·  scanner sends Enter",
+                font=(self.font_ui, 9),
+                fg=C["muted"],
+                bg=C["surface"],
+            ).pack(side=tk.LEFT, padx=(10, 0))
+            self.scan_entry = tk.Entry(
+                scan_inner,
+                font=(self.font_mono, 15),
+                bg=C["surface_2"],
+                fg=C["ink"],
+                relief="flat",
+                highlightthickness=2,
+                highlightbackground=C["line"],
+                highlightcolor=C["blue"],
+                insertbackground=C["blue"],
+            )
+            self.scan_entry.pack(fill=tk.X, pady=(12, 0), ipady=11)
         self.scan_entry.bind("<FocusIn>", lambda _e: self._pulse_scan_focus(True), add="+")
         self.scan_entry.bind("<FocusOut>", lambda _e: self._pulse_scan_focus(False), add="+")
         self.after(400, self._pulse_live_dot)
@@ -1373,10 +1981,14 @@ class SynergyApp(tk.Tk):
         self._pages["In"] = self._build_move_page(self.content_host, "In")
         self._pages["Out"] = self._build_move_page(self.content_host, "Out")
         self._pages["Inventory"] = self._build_inventory(self.content_host)
+        self._pages["Catalog"] = build_catalog_page(self, self.content_host)
+        self._pages["Purchasing"] = build_purchasing_page(self, self.content_host)
+        self._pages["Counts"] = build_counts_page(self, self.content_host)
         self._pages["Reports"] = self._build_reports(self.content_host)
         self._pages["Trends"] = self._build_trends(self.content_host)
         self._pages["Audit"] = self._build_audit(self.content_host)
         self._pages["Invoices"] = self._build_invoices(self.content_host)
+        self._pages["Users"] = build_users_page(self, self.content_host)
         self._pages["Settings"] = self._build_settings(self.content_host)
         self._build_loading_overlay()
 
@@ -1419,7 +2031,7 @@ class SynergyApp(tk.Tk):
             self._sidebar_bottom,
             textvariable=self._sidebar_path_display,
             font=(self.font_ui, 8),
-            fg="#71717A",
+            fg=C["sidebar_text"],
             bg=C["sidebar"],
             anchor="w",
         )
@@ -1435,23 +2047,11 @@ class SynergyApp(tk.Tk):
         brand_row = tk.Frame(top, bg=C["sidebar"])
         brand_row.pack(fill=tk.X)
 
-        self.brand_mark = tk.Label(
-            brand_row,
-            text="◆",
-            font=(self.font_ui, 16),
-            fg=C["sidebar_accent"],
-            bg=C["sidebar"],
-            cursor="hand2",
-        )
-        logo = self._load_brand_logo(size=36 if self.brand.polish else 28)
-        if logo is not None:
-            self.brand_mark.configure(image=logo, text="")
-            self.brand_mark.image = logo  # keep ref
-        self.brand_mark.pack(side=tk.LEFT)
-        self.brand_mark.bind("<Button-1>", self._on_brand_click)
+        # No sidebar logo mark — brand name text is enough.
+        self.brand_mark = None
 
         brand_text = tk.Frame(brand_row, bg=C["sidebar"], cursor="hand2")
-        brand_text.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 4))
+        brand_text.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
         self.brand_label = tk.Label(
             brand_text,
             text=APP_BRAND,
@@ -1501,8 +2101,12 @@ class SynergyApp(tk.Tk):
         # Search
         self._sidebar_search_wrap = tk.Frame(parent, bg=C["sidebar"], padx=14, pady=0)
         self._sidebar_search_wrap.pack(side=tk.TOP, fill=tk.X, pady=(0, 8))
+        search_border = 1 if self.brand.polish else 0
         self.sidebar_search_frame = tk.Frame(
-            self._sidebar_search_wrap, bg=C["sidebar_elev"], highlightthickness=0
+            self._sidebar_search_wrap,
+            bg=C["sidebar_elev"],
+            highlightthickness=search_border,
+            highlightbackground=C["line"],
         )
         self.sidebar_search_frame.pack(fill=tk.X)
         tk.Label(
@@ -1544,8 +2148,9 @@ class SynergyApp(tk.Tk):
             row.pack(fill=tk.X, pady=2, padx=4)
             row.pack_propagate(False)
             rail = tk.Frame(row, bg=C["sidebar"], width=3)
-            rail.pack(side=tk.LEFT, fill=tk.Y)
-            rail.pack_propagate(False)
+            if not self.brand.polish:
+                rail.pack(side=tk.LEFT, fill=tk.Y)
+                rail.pack_propagate(False)
             icon_l = tk.Label(
                 row,
                 text=icon,
@@ -1555,7 +2160,8 @@ class SynergyApp(tk.Tk):
                 width=3,
                 anchor="center",
             )
-            icon_l.pack(side=tk.LEFT, padx=(6, 4), pady=8)
+            icon_pad = (10, 4) if self.brand.polish else (6, 4)
+            icon_l.pack(side=tk.LEFT, padx=icon_pad, pady=8)
             text_l = tk.Label(
                 row,
                 text=name,
@@ -1565,21 +2171,22 @@ class SynergyApp(tk.Tk):
                 anchor="w",
             )
             text_l.pack(side=tk.LEFT, fill=tk.Y, pady=8)
-            for w in (row, icon_l, text_l, rail):
+            bind_targets = (row, icon_l, text_l) if self.brand.polish else (row, icon_l, text_l, rail)
+            for w in bind_targets:
                 w.bind("<Button-1>", lambda _e, n=name: self._set_mode(n))
                 w.bind("<Enter>", lambda _e, n=name: self._nav_hover(n, True))
                 w.bind("<Leave>", lambda _e, n=name: self._nav_hover(n, False))
             self._nav_buttons[name] = row
             row._icon = icon_l  # type: ignore[attr-defined]
             row._text = text_l  # type: ignore[attr-defined]
-            row._rail = rail  # type: ignore[attr-defined]
+            if not self.brand.polish:
+                row._rail = rail  # type: ignore[attr-defined]
 
         # Absorb leftover vertical space so nav items stay compact at the top
         self._sidebar_spacer = tk.Frame(parent, bg=C["sidebar"])
         self._sidebar_spacer.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
-        self.after(180, self._animate_logo)
-        self.after(2200, lambda: self._animate_logo(cycles=1))  # quiet ambient revisit
+        self.after(180, lambda: self._animate_logo(cycles=1))
         self.bind("<Configure>", self._on_shell_configure, add="+")
         self.after_idle(self._fit_sidebar_nav)
 
@@ -1588,69 +2195,15 @@ class SynergyApp(tk.Tk):
             return
         self._toggle_sidebar()
 
-    def _animate_logo(self, cycles: int = 2) -> None:
-        """Gentle brand mark pulse — breathes in/out a few times on launch."""
-        if not hasattr(self, "brand_mark"):
-            return
-        sequence = [C["sidebar_accent"], C["blue"], C["sidebar_accent"]]
-        state = {"cycle": 0, "idx": 0}
-
-        def step() -> None:
-            if not self.winfo_exists():
-                return
-            idx = state["idx"]
-            if idx >= len(sequence) - 1:
-                state["cycle"] += 1
-                state["idx"] = 0
-                if state["cycle"] >= cycles:
-                    try:
-                        self.brand_mark.configure(
-                            fg=C["sidebar_accent"], font=(self.font_ui, 16)
-                        )
-                    except tk.TclError:
-                        pass
-                    return
-                self.after(120, step)
-                return
-            start, end = sequence[idx], sequence[idx + 1]
-
-            def apply(color: str) -> None:
-                try:
-                    self.brand_mark.configure(fg=color)
-                except tk.TclError:
-                    pass
-
-            def bump_font(grow: bool) -> None:
-                try:
-                    self.brand_mark.configure(font=(self.font_ui, 18 if grow else 16))
-                except tk.TclError:
-                    pass
-
-            bump_font(True)
-
-            def after_pulse(idx=idx) -> None:
-                bump_font(False)
-                state["idx"] = idx + 1
-                self.after(40, step)
-
-            self._animate_color(
-                "logo_pulse",
-                apply,
-                start,
-                end,
-                steps=18,
-                delay_ms=28,
-                ease=_ease_in_out,
-                on_done=after_pulse,
-            )
-
-        step()
+    def _animate_logo(self, cycles: int = 1) -> None:
+        """No-op — sidebar logo mark removed."""
+        return
 
     def _set_sidebar_expanded_chrome(self, expanded: bool) -> None:
         """Show/hide labels & search; keep collapse button + icons always visible."""
         if expanded:
             if hasattr(self, "brand_tag") and not self.brand_label.winfo_ismapped():
-                self.brand_label.master.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 4), after=self.brand_mark)
+                self.brand_label.master.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
             if not self._sidebar_search_wrap.winfo_ismapped():
                 self._sidebar_search_wrap.pack(
                     side=tk.TOP, fill=tk.X, after=self._sidebar_top, pady=(0, 8)
@@ -1755,7 +2308,7 @@ class SynergyApp(tk.Tk):
         row.configure(bg=bg)
         row._icon.configure(bg=bg, fg=fg)  # type: ignore[attr-defined]
         row._text.configure(bg=bg, fg=fg)  # type: ignore[attr-defined]
-        if hasattr(row, "_rail"):
+        if hasattr(row, "_rail") and not self.brand.polish:
             row._rail.configure(bg=rail)  # type: ignore[attr-defined]
 
     def _refresh_nav(self) -> None:
@@ -1766,15 +2319,28 @@ class SynergyApp(tk.Tk):
             fg = C["sidebar_active"] if active else C["sidebar_text"]
             icon_fg = C["sidebar_accent"] if active else C["sidebar_text"]
             rail = C["sidebar_accent"] if active else C["sidebar"]
+            weight = "bold" if (active and self.brand.polish) else "normal"
             row.configure(bg=bg)
             row._icon.configure(bg=bg, fg=icon_fg)  # type: ignore[attr-defined]
-            row._text.configure(bg=bg, fg=fg, font=(self.font_ui, 12))  # type: ignore[attr-defined]
-            if hasattr(row, "_rail"):
+            row._text.configure(bg=bg, fg=fg, font=(self.font_ui, 12, weight))  # type: ignore[attr-defined]
+            if hasattr(row, "_rail") and not self.brand.polish:
                 row._rail.configure(bg=rail)  # type: ignore[attr-defined]
 
     # --- Pages ---
     def _card(self, parent: tk.Misc) -> tuple[tk.Frame, tk.Frame]:
-        # Soft “elevated” card: outer shadow rim + surface + accent rail
+        # Cthulu polish: hairline surface tile (marketing mock). Synergy: elevated + blue rail.
+        if self.brand.polish:
+            shell = tk.Frame(parent, bg=C["bg"])
+            outer = tk.Frame(
+                shell,
+                bg=C["surface"],
+                highlightbackground=C["line"],
+                highlightthickness=1,
+            )
+            outer.pack(fill=tk.BOTH, expand=True)
+            inner = tk.Frame(outer, bg=C["surface"], padx=16, pady=14)
+            inner.pack(fill=tk.BOTH, expand=True)
+            return shell, inner
         shell = tk.Frame(parent, bg=C["shadow"])
         outer = tk.Frame(
             shell,
@@ -1889,6 +2455,38 @@ class SynergyApp(tk.Tk):
 
     def _mini_chip(self, parent: tk.Misc, text: str, command, *, primary: bool = False) -> tk.Label:
         """Compact chip used in filter strips (matches Movement overview)."""
+        if self.brand.polish:
+            btn = tk.Label(
+                parent,
+                text=text,
+                font=(self.font_ui, 10, "bold"),
+                fg="#FFFFFF" if primary else C["ink"],
+                bg=C["blue"] if primary else C["surface_2"],
+                padx=12,
+                pady=6,
+                cursor="hand2",
+                highlightthickness=0 if primary else 1,
+                highlightbackground=C["line"],
+            )
+            btn.pack(side=tk.LEFT, padx=(0, 6))
+            btn.bind("<Button-1>", lambda _e: command())
+            if primary:
+                btn.bind("<Enter>", lambda _e, b=btn: b.configure(bg=C["blue_hover"]))
+                btn.bind("<Leave>", lambda _e, b=btn: b.configure(bg=C["blue"]))
+            else:
+                btn.bind(
+                    "<Enter>",
+                    lambda _e, b=btn: b.configure(
+                        highlightbackground=C["blue"], fg=C["blue"]
+                    ),
+                )
+                btn.bind(
+                    "<Leave>",
+                    lambda _e, b=btn: b.configure(
+                        highlightbackground=C["line"], fg=C["ink"]
+                    ),
+                )
+            return btn
         btn = tk.Label(
             parent,
             text=text,
@@ -1920,6 +2518,11 @@ class SynergyApp(tk.Tk):
         """Soft filter bar — one clear place for search / date / actions."""
         wrap = tk.Frame(parent, bg=C["surface"])
         wrap.pack(fill=tk.X, pady=(12, 0))
+        if self.brand.polish:
+            # Flush under section head — less nested boxing
+            bar = tk.Frame(wrap, bg=C["surface"], padx=0, pady=4)
+            bar.pack(fill=tk.X)
+            return bar
         bar = tk.Frame(
             wrap,
             bg=C["surface_2"],
@@ -2102,6 +2705,8 @@ class SynergyApp(tk.Tk):
             "out_qty": tk.StringVar(value="—"),
             "net": tk.StringVar(value="—"),
             "events": tk.StringVar(value="—"),
+            "receive_spend": tk.StringVar(value="—"),
+            "issued_cost": tk.StringVar(value="—"),
         }
 
         # Page chrome — export menu lives here so both inventory + daily are one click away
@@ -2122,22 +2727,40 @@ class SynergyApp(tk.Tk):
         specs = [
             ("Total SKUs", "items", C["ink"]),
             ("Units on hand", "qty", C["ink"]),
-            ("Cost value", "value", C["ink"]),
-            ("Selling value", "sell_value", C["ok"]),
+            ("Stock value", "value", C["ink"]),
+            ("Sell value", "sell_value", C["ok"]),
             ("At / below min", "low", C["err"]),
             ("Stock alerts", "alerts", C["workshop"]),
             ("Locations", "locs", C["ink"]),
             ("All movements", "movs", C["ink"]),
         ]
         for i, (label, key, color) in enumerate(specs):
-            card, inner = self._card(self.dash_cards)
-            card.grid(
-                row=i // 4,
-                column=i % 4,
-                sticky="nsew",
-                padx=(0 if i % 4 == 0 else 8, 0),
-                pady=(0, 8),
-            )
+            if self.brand.polish:
+                # Slim hairline tiles — match marketing mock KPIs
+                cell = tk.Frame(
+                    self.dash_cards,
+                    bg=C["surface"],
+                    highlightbackground=C["line"],
+                    highlightthickness=1,
+                )
+                cell.grid(
+                    row=i // 4,
+                    column=i % 4,
+                    sticky="nsew",
+                    padx=(0 if i % 4 == 0 else 8, 0),
+                    pady=(0, 8),
+                )
+                inner = tk.Frame(cell, bg=C["surface"], padx=14, pady=12)
+                inner.pack(fill=tk.BOTH, expand=True)
+            else:
+                cell, inner = self._card(self.dash_cards)
+                cell.grid(
+                    row=i // 4,
+                    column=i % 4,
+                    sticky="nsew",
+                    padx=(0 if i % 4 == 0 else 8, 0),
+                    pady=(0, 8),
+                )
             tk.Label(inner, text=label, font=(self.font_ui, 9), fg=C["muted"], bg=C["surface"]).pack(
                 anchor="w"
             )
@@ -2324,6 +2947,20 @@ class SynergyApp(tk.Tk):
                 totals, label=label, var=self._dash_vars[key], color=color, column=i
             )
 
+        money = tk.Frame(period_i, bg=C["surface"])
+        money.pack(fill=tk.X, pady=(8, 0))
+        for i, (label, key, color) in enumerate(
+            (
+                ("Received $", "receive_spend", C["ok"]),
+                ("Issued $", "issued_cost", C["err"]),
+                ("Stock value", "value", C["ink"]),
+                ("Sell value", "sell_value", C["ok"]),
+            )
+        ):
+            self._soft_kpi(
+                money, label=label, var=self._dash_vars[key], color=color, column=i
+            )
+
         # Breakdown tables — stacked full-width so none clip off-screen
         grids = tk.Frame(body, bg=C["bg"])
         grids.pack(fill=tk.X, padx=2, pady=(0, 10))
@@ -2422,6 +3059,39 @@ class SynergyApp(tk.Tk):
         self.dash_alert_tree.tag_configure("near", foreground=C["workshop"])
         self._wire_tree_scroll(awrap, self.dash_alert_tree, horizontal=True)
         self.dash_alert_tree.bind("<Double-1>", self._on_dash_alert_open)
+
+        expiry_card, expiry_i = self._card(body)
+        expiry_card.pack(fill=tk.X, padx=2, pady=(0, 10))
+        tk.Label(
+            expiry_i,
+            text="Near-expiry lots (30 days)",
+            font=(self.font_ui, 11, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        ecols = ("sku", "lot", "qty", "expiry", "location")
+        ewrap = tk.Frame(expiry_i, bg=C["surface"], height=140)
+        ewrap.pack(fill=tk.X, pady=(8, 0))
+        ewrap.pack_propagate(False)
+        self.dash_expiry_tree = ttk.Treeview(
+            ewrap,
+            columns=ecols,
+            show="headings",
+            style="Inventory.Treeview",
+            selectmode="browse",
+            height=4,
+        )
+        for key, title, width in (
+            ("sku", "Sys SKU", 90),
+            ("lot", "Lot", 110),
+            ("qty", "Qty", 50),
+            ("expiry", "Expiry", 100),
+            ("location", "Location", 100),
+        ):
+            self.dash_expiry_tree.heading(key, text=title, anchor="w")
+            self.dash_expiry_tree.column(key, width=width, minwidth=40, anchor="w", stretch=True)
+        self.dash_expiry_tree.tag_configure("expiring", foreground=C["workshop"])
+        self._wire_tree_scroll(ewrap, self.dash_expiry_tree, horizontal=True)
 
         recent_card, recent_i = self._card(body)
         recent_card.pack(fill=tk.X, padx=2, pady=(0, 16))
@@ -2570,14 +3240,22 @@ class SynergyApp(tk.Tk):
 
         guide, guide_i = self._card(page)
         guide.pack(fill=tk.X, pady=(0, 10))
-        self._section_head(
+        move_head = self._section_head(
             guide_i,
             "Receive stock" if kind == "In" else "Remove stock",
         )
+        if kind == "In":
+            self._mini_chip(
+                move_head,
+                "Receive PO",
+                lambda: self._set_mode("Purchasing") if self._can_page("Purchasing") else None,
+                primary=True,
+            )
         tk.Label(
             guide_i,
             text=(
-                "Scan a Sys SKU, confirm quantity, then enter the invoice number."
+                "Scan a Sys SKU, confirm quantity, then enter the invoice number. "
+                "Use Receive PO for purchase-order receipts."
                 if kind == "In"
                 else "Scan a Sys SKU, confirm quantity, then pick a reason. Oversell plays an error sound."
             ),
@@ -2678,23 +3356,33 @@ class SynergyApp(tk.Tk):
         add_btn = self._mini_chip(head, "Add SKU", self._prompt_add_sku, primary=True)
         add_btn.pack_forget()
         add_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        label_btn = self._mini_chip(head, "Label", self._label_selected_item)
+        label_btn.pack_forget()
+        label_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        xfer_btn = self._mini_chip(head, "Transfer", lambda: build_transfers_helpers(self))
+        xfer_btn.pack_forget()
+        xfer_btn.pack(side=tk.RIGHT, padx=(0, 4))
+        bulk_btn = self._mini_chip(head, "Bulk edit", self._bulk_edit_selected)
+        bulk_btn.pack_forget()
+        bulk_btn.pack(side=tk.RIGHT, padx=(0, 4))
         self._attach_export_dropdown(head)
 
         strip = self._filter_strip(left_i)
-        search_col = tk.Frame(strip, bg=C["bg"])
+        filter_bg = C["surface"] if self.brand.polish else C["bg"]
+        search_col = tk.Frame(strip, bg=filter_bg)
         search_col.pack(side=tk.LEFT, fill=tk.X, expand=True)
         tk.Label(
             search_col,
             text="Search",
             font=(self.font_ui, 8),
             fg=C["muted"],
-            bg=C["bg"],
+            bg=filter_bg,
         ).pack(anchor="w")
         self.filter_entry = tk.Entry(
             search_col,
             textvariable=self.table_filter,
             font=(self.font_ui, 11),
-            bg=C["surface"],
+            bg=C["surface"] if not self.brand.polish else C["surface_2"],
             fg=C["ink"],
             relief="flat",
             highlightthickness=1,
@@ -2708,23 +3396,52 @@ class SynergyApp(tk.Tk):
             text="Sys SKU, SKU, description, location, or type",
             font=(self.font_ui, 9),
             fg=C["muted"],
-            bg=C["bg"],
+            bg=filter_bg,
         ).pack(anchor="w", pady=(4, 0))
+
+        # Extra inventory filters
+        filt_row = tk.Frame(left_i, bg=C["surface"])
+        filt_row.pack(fill=tk.X, pady=(8, 0))
+        for label, var, values in (
+            ("Location", self.inv_location_filter, ("",)),
+            ("Type", self.inv_type_filter, ("",)),
+            ("Category", self.inv_category_filter, ("",)),
+            ("Supplier", self.inv_supplier_filter, ("",)),
+            ("Alert", self.inv_alert_filter, ("", "any", "zero", "below_min", "near")),
+        ):
+            col = tk.Frame(filt_row, bg=C["surface"])
+            col.pack(side=tk.LEFT, padx=(0, 10))
+            tk.Label(col, text=label, font=(self.font_ui, 8), fg=C["muted"], bg=C["surface"]).pack(
+                anchor="w"
+            )
+            cb = ttk.Combobox(col, textvariable=var, values=list(values), width=12, state="normal")
+            cb.pack(anchor="w", pady=(2, 0))
+            cb.bind("<<ComboboxSelected>>", lambda _e: self._reload_table())
+            cb.bind("<Return>", lambda _e: self._reload_table())
+            if label == "Location":
+                self._inv_loc_combo = cb
+            elif label == "Type":
+                self._inv_type_combo = cb
+            elif label == "Category":
+                self._inv_cat_combo = cb
+            elif label == "Supplier":
+                self._inv_sup_combo = cb
 
         self.location_banner = tk.StringVar(value="")
         tk.Label(
             left_i,
             textvariable=self.location_banner,
-            font=(self.font_ui, 10, "bold"),
+            font=(self.font_ar, 10, "bold"),
             fg=C["blue"],
             bg=C["surface"],
-            anchor="w",
+            anchor="e",
+            justify="right",
         ).pack(fill=tk.X, pady=(10, 6))
 
         cols = ("sys_sku", "sku", "description", "qty", "min", "alert", "location", "type", "cost", "price")
         tree_wrap = tk.Frame(left_i, bg=C["surface"])
         self.tree = ttk.Treeview(
-            tree_wrap, columns=cols, show="headings", style="Inventory.Treeview", selectmode="browse"
+            tree_wrap, columns=cols, show="headings", style="Inventory.Treeview", selectmode="extended"
         )
         headings = {
             "sys_sku": ("Sys SKU", 70),
@@ -3269,7 +3986,7 @@ class SynergyApp(tk.Tk):
         right, right_i = self._card(page)
         right.grid(row=0, column=1, sticky="nsew")
         self._section_head(right_i, "Invoice details")
-        tk.Label(
+        self.invoice_detail_lbl = tk.Label(
             right_i,
             textvariable=self.invoice_detail_var,
             font=(self.font_ui, 11),
@@ -3278,7 +3995,8 @@ class SynergyApp(tk.Tk):
             justify="left",
             anchor="nw",
             wraplength=320,
-        ).pack(fill=tk.BOTH, expand=True, pady=(10, 12))
+        )
+        self.invoice_detail_lbl.pack(fill=tk.BOTH, expand=True, pady=(10, 12))
         actions = tk.Frame(right_i, bg=C["surface"])
         actions.pack(fill=tk.X, pady=(0, 4))
         self._secondary_btn(actions, "Open attachment", self._open_selected_invoice_attachment).pack(
@@ -3383,11 +4101,31 @@ class SynergyApp(tk.Tk):
         self._secondary_btn(row, "Re-import workbook (wipe)…", self._reimport_seed).pack(
             side=tk.LEFT
         )
+        backup_row = tk.Frame(actions, bg=strip_bg)
+        backup_row.pack(anchor="w", pady=(10, 0))
+        self._secondary_btn(backup_row, "Backup vault…", self._backup_vault).pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
+        self._secondary_btn(backup_row, "Restore vault…", self._restore_vault).pack(
+            side=tk.LEFT
+        )
+        self._backup_status_var = tk.StringVar(value="")
+        tk.Label(
+            actions,
+            textvariable=self._backup_status_var,
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=strip_bg,
+            wraplength=720,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(6, 0))
         tk.Label(
             actions,
             text="Sync: choose any Excel sheet to update selling price, min stock, descriptions, "
             "location, type, and cost — quantities and history stay.\n"
-            "Re-import: choose a sheet, wipe the vault, and load it from scratch (asks before deleting).",
+            "Re-import: choose a sheet, wipe the vault, and load it from scratch (asks before deleting).\n"
+            "Backup / restore: copy the encrypted vault (or LAN host DB) — restore only on this PC, not as a LAN client.",
             font=(self.font_ui, 9),
             fg=C["muted"],
             bg=strip_bg,
@@ -3395,7 +4133,95 @@ class SynergyApp(tk.Tk):
             justify="left",
             anchor="w",
         ).pack(anchor="w", pady=(8, 0))
+        self.after(50, self._refresh_backup_status)
+
+        # LAN host controls
+        lan_card, lan_i = self._card(page)
+        lan_card.pack(fill=tk.X, pady=(10, 0))
+        self._section_head(lan_i, "LAN host")
+        self._lan_status_var = tk.StringVar(value="Server stopped")
+        self._lan_phone_var = tk.StringVar(value="")
+        tk.Label(
+            lan_i,
+            textvariable=self._lan_status_var,
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["surface"],
+            anchor="w",
+        ).pack(anchor="w", pady=(6, 0))
+        tk.Label(
+            lan_i,
+            textvariable=self._lan_phone_var,
+            font=(self.font_mono, 10),
+            fg=C["blue"],
+            bg=C["surface"],
+            anchor="w",
+        ).pack(anchor="w", pady=(4, 0))
+        tk.Label(
+            lan_i,
+            text="Host a shared warehouse on this PC over LAN HTTPS (TLS 1.3, PQ-capable) so other floor PCs can connect and log in. "
+            "Phones on the same WiFi open the phone scan URL for In/Out without a dedicated scanner. "
+            "Default admin / admin (change under Users).",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["surface"],
+            wraplength=720,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(4, 8))
+        lan_row = tk.Frame(lan_i, bg=C["surface"])
+        lan_row.pack(anchor="w")
+        self._primary_btn(lan_row, "Start LAN server", self._start_lan_host).pack(
+            side=tk.LEFT, padx=(0, 8)
+        )
+        self._secondary_btn(lan_row, "Stop LAN server", self._stop_lan_host).pack(side=tk.LEFT)
+        self.after(200, self._refresh_lan_status)
         return page
+
+    def _refresh_lan_status(self) -> None:
+        if not hasattr(self, "_lan_status_var"):
+            return
+        st = host_server.status()
+        if st["running"]:
+            self._lan_status_var.set(f"Hosting at {st['url']}  (also {st['local_url']})")
+            if hasattr(self, "_lan_phone_var"):
+                self._lan_phone_var.set(f"Phone scan: {st['url']}/m")
+        else:
+            self._lan_status_var.set("Server stopped. Start to let other PCs and phones join.")
+            if hasattr(self, "_lan_phone_var"):
+                self._lan_phone_var.set("")
+
+    def _start_lan_host(self) -> None:
+        if self._lan_mode:
+            messagebox.showinfo(
+                APP_TITLE,
+                "You are connected as a LAN client. Host from an offline session on this PC.",
+                parent=self,
+            )
+            return
+        try:
+            st = host_server.start()
+            self._refresh_lan_status()
+            self.status_var.set(f"LAN host running · {st['url']}")
+            pq = "Post-quantum TLS ready (X25519MLKEM768)." if st.get("pq_ready") else "TLS enabled."
+            messagebox.showinfo(
+                APP_TITLE,
+                f"LAN HTTPS server started.\n\n"
+                f"Desktop app: {st['url']}\n"
+                f"Phone In/Out: {st['url']}/m\n\n"
+                f"{pq}\n"
+                f"Self-signed cert — accept the browser warning once, "
+                f"or use the desktop app (trusts the LAN cert automatically).\n\n"
+                f"Login with admin / admin (change under Users).",
+                parent=self,
+            )
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Could not start server:\n{exc}", parent=self)
+
+    def _stop_lan_host(self) -> None:
+        host_server.stop()
+        self._refresh_lan_status()
+        self.status_var.set("LAN host stopped")
 
     def _primary_btn(self, parent, text: str, command) -> tk.Label:
         btn = tk.Label(
@@ -3463,6 +4289,15 @@ class SynergyApp(tk.Tk):
         self.bind("<FocusIn>", lambda _e: self.after(40, self._refocus_if_needed))
 
     def _set_mode(self, value: str) -> None:
+        if not self._can_page(value):
+            self.status_var.set(f"No access to {value}")
+            return
+        # Stop competing motion before the page transition
+        self._cancel_anim("scan_pulse")
+        self._cancel_anim("page_switch")
+        self._cancel_anim("startup_scan")
+        self._cancel_anim("scan_card")
+        self._cancel_anim("logo_pulse")
         self._page_switch_token += 1
         switch_token = self._page_switch_token
         load_token = self._show_page_loading(value)
@@ -3475,23 +4310,36 @@ class SynergyApp(tk.Tk):
             "In": "Receive stock · Sys SKU → qty → invoice",
             "Out": "Remove stock · Sys SKU → qty → reason",
             "Inventory": "Browse SKUs, locations, and item history",
+            "Catalog": "Categories and suppliers",
+            "Purchasing": "Purchase orders and receiving",
+            "Counts": "Cycle counts and stock adjustments",
             "Reports": "Daily movement totals and Excel export",
             "Trends": "Next-month outlook from recent movement history",
             "Audit": "Full movement log across the vault",
             "Invoices": "Supplier invoices, attachments, and Excel import",
-            "Settings": "Vault path, seed sync, and product info",
+            "Users": "Accounts, roles, and access",
+            "Settings": "Vault path, LAN host, and product info",
         }
         self.page_subtitle.set(subtitles.get(value, "Auto Warehouse Inv System"))
         self._location_filter = None
         if hasattr(self, "location_banner"):
             self.location_banner.set("")
         self._refresh_nav()
+        self._refresh_nav_permissions()
         self._sync_scan_bar(value)
         for name, page in self._pages.items():
             page.pack_forget()
         page = self._pages[value]
         page.pack(fill=tk.BOTH, expand=True)
         self._animate_page_switch(page)
+        # Refresh LAN module pages
+        if value in ("Catalog", "Purchasing", "Counts", "Users") and hasattr(page, "_refresh"):
+            try:
+                page._refresh()
+            except Exception:  # noqa: BLE001
+                pass
+        if value == "Settings":
+            self._refresh_backup_status()
 
         def _finish_switch() -> None:
             if switch_token != self._page_switch_token:
@@ -3711,7 +4559,17 @@ class SynergyApp(tk.Tk):
             weight="bold",
             fg=C["blue"],
         ).pack(anchor="w", pady=(14, 0))
-        self._lbl(body, result.item.description or "(no description)", size=14, weight="bold", wrap=520).pack(anchor="w", pady=(2, 0))
+        desc = item_description_ui(result.item) or "(no description)"
+        self._lbl(body, desc, size=14, weight="bold", wrap=520).pack(anchor="w", pady=(2, 0))
+        if result.item.description.strip() and result.item.description_ar.strip():
+            self._lbl(
+                body,
+                result.item.description_ar,
+                size=12,
+                fg=C["muted"],
+                wrap=520,
+                force_ar=True,
+            ).pack(anchor="w", pady=(2, 0))
         level = stock_alert_level(result.item)
         if level == "zero":
             self._lbl(
@@ -3773,7 +4631,8 @@ class SynergyApp(tk.Tk):
     def _show_detail_location(self, location: str, items: list[Item]) -> None:
         self._panel_clear(self._detail_panel)
         body = self._detail_panel["body"]
-        self._lbl(body, f"Location {location}", size=14, weight="bold").pack(anchor="w")
+        loc_shown = arabic_ui_text(location) if contains_arabic(location) else location
+        self._lbl(body, f"Location {loc_shown}", size=14, weight="bold").pack(anchor="w")
         self._lbl(body, f"{len(items)} SKU(s) in this bin", size=11, fg=C["muted"]).pack(anchor="w", pady=(4, 0))
         total = sum(i.qty_on_hand for i in items)
         self._lbl(body, f"Total units: {total}", size=12, weight="bold", fg=C["blue"]).pack(anchor="w", pady=(10, 0))
@@ -3819,6 +4678,37 @@ class SynergyApp(tk.Tk):
         self._field_grid(body, item)
         if hint:
             self._lbl(body, hint, size=10, fg=C["muted"], wrap=360).pack(anchor="w", pady=(4, 0))
+        actions = tk.Frame(body, bg=C["bg"])
+        actions.pack(fill=tk.X, pady=(8, 0))
+        self._mini_chip(actions, "Catalog…", lambda: self._edit_item_catalog(item.sys_sku))
+        if (item.track_mode or "none") == "lot":
+            self._mini_chip(actions, "Add lot…", lambda: self._prompt_add_lot(item.sys_sku))
+        elif (item.track_mode or "none") == "serial":
+            self._mini_chip(actions, "Add serial…", lambda: self._prompt_add_serial(item.sys_sku))
+        if self.store and hasattr(self.store, "list_lots") and (item.track_mode or "none") == "lot":
+            lots = self.store.list_lots(item.sys_sku)
+            if lots:
+                self._lbl(
+                    body,
+                    "Lots: "
+                    + ", ".join(
+                        f"{l.lot_code}×{l.qty}" + (f" exp {l.expiry}" if l.expiry else "")
+                        for l in lots[:8]
+                    ),
+                    size=9,
+                    fg=C["muted"],
+                    wrap=360,
+                ).pack(anchor="w", pady=(6, 0))
+        if self.store and hasattr(self.store, "list_serials") and (item.track_mode or "none") == "serial":
+            serials = self.store.list_serials(item.sys_sku, status="in_stock")
+            if serials:
+                self._lbl(
+                    body,
+                    "Serials: " + ", ".join(s.serial for s in serials[:12]),
+                    size=9,
+                    fg=C["muted"],
+                    wrap=360,
+                ).pack(anchor="w", pady=(6, 0))
         self._finish_panel(panel)
 
     def _field_grid(self, parent: tk.Misc, item: Item) -> None:
@@ -3833,12 +4723,17 @@ class SynergyApp(tk.Tk):
             alert_text = f"NEAR (+{NEAR_MIN_WITHIN})"
         else:
             alert_text = "OK"
+        cat_name = self._cat_name_by_id.get(item.category_id or -1, "—")
+        sup_name = self._sup_name_by_id.get(item.supplier_id or -1, "—")
         fields = [
             ("On hand", str(item.qty_on_hand)),
             ("Min stock", str(item.min_stock)),
             ("Stock alert", alert_text),
             ("Location", item.location or "—"),
             ("Type", item.item_type or "—"),
+            ("Category", cat_name),
+            ("Supplier", sup_name),
+            ("Tracking", (item.track_mode or "none").upper()),
             ("Cost", f"{item.cost:g}"),
             ("Selling", f"{item.selling_price:g}"),
         ]
@@ -3863,7 +4758,12 @@ class SynergyApp(tk.Tk):
         for mov in self.store.list_movements(sys_sku=sys_sku, limit=200):
             inv = mov.invoice_no or "—"
             if mov.supplier:
-                inv = f"{inv} · {mov.supplier}"
+                supplier = (
+                    arabic_ui_text(mov.supplier)
+                    if contains_arabic(mov.supplier)
+                    else mov.supplier
+                )
+                inv = f"{inv} · {supplier}"
             self.hist_tree.insert(
                 "",
                 tk.END,
@@ -3897,6 +4797,8 @@ class SynergyApp(tk.Tk):
         self._dash_vars["out_qty"].set(f"{ov.out_qty:,}")
         self._dash_vars["net"].set(f"{ov.in_qty - ov.out_qty:,}")
         self._dash_vars["events"].set(f"{ov.in_count + ov.out_count:,}")
+        self._dash_vars["receive_spend"].set(f"{getattr(ov, 'receive_spend', 0):,.2f}")
+        self._dash_vars["issued_cost"].set(f"{getattr(ov, 'issued_cost', 0):,.2f}")
         if ov.period == "all":
             self.dash_period_label.set("All time")
         elif ov.period == "day":
@@ -3959,7 +4861,7 @@ class SynergyApp(tk.Tk):
         self.dash_alert_tree.delete(*self.dash_alert_tree.get_children())
         for alert in ov.stock_alerts:
             item = alert.item
-            desc = item.description.strip() or arabic_ui_text(item.description_ar)
+            desc = item_description_ui(item)
             loc = arabic_ui_text(item.location) if contains_arabic(item.location) else item.location
             gap = alert.gap
             gap_text = f"{gap:+d}" if gap != 0 else "0"
@@ -3984,6 +4886,28 @@ class SynergyApp(tk.Tk):
             self.dash_alert_tree.insert(
                 "", tk.END, values=("All clear", "", "", "No zero / low / near-min SKUs", "", "", "", "", "")
             )
+
+        if hasattr(self, "dash_expiry_tree"):
+            self.dash_expiry_tree.delete(*self.dash_expiry_tree.get_children())
+            try:
+                lots = (
+                    self.store.near_expiry_lots(within_days=30)
+                    if hasattr(self.store, "near_expiry_lots")
+                    else []
+                )
+            except Exception:  # noqa: BLE001
+                lots = []
+            for lot in lots:
+                self.dash_expiry_tree.insert(
+                    "",
+                    tk.END,
+                    values=(lot.sys_sku, lot.lot_code, lot.qty, lot.expiry or "—", lot.location or "—"),
+                    tags=("expiring",),
+                )
+            if not lots:
+                self.dash_expiry_tree.insert(
+                    "", tk.END, values=("", "No near-expiry lots", "", "", "")
+                )
 
         self.dash_recent_tree.delete(*self.dash_recent_tree.get_children())
         for m in ov.recent:
@@ -4019,20 +4943,67 @@ class SynergyApp(tk.Tk):
             self._items_cache = []
         else:
             try:
-                self._items_cache = self.store.list_all()
+                self._refresh_catalog_maps()
+                cat_label = self.inv_category_filter.get().strip()
+                sup_label = self.inv_supplier_filter.get().strip()
+                cat_id = self._cat_id_by_label.get(cat_label) if cat_label else None
+                sup_id = self._sup_id_by_label.get(sup_label) if sup_label else None
+                if hasattr(self.store, "filter_items"):
+                    self._items_cache = self.store.filter_items(
+                        query=self.table_filter.get().strip(),
+                        location=self.inv_location_filter.get().strip()
+                        or (self._location_filter or ""),
+                        item_type=self.inv_type_filter.get().strip(),
+                        category_id=cat_id,
+                        supplier_id=sup_id,
+                        alert=self.inv_alert_filter.get().strip(),
+                    )
+                else:
+                    self._items_cache = self.store.list_all()
+                # Refresh filter combo values from stock
+                locs = sorted({(i.location or "") for i in self.store.list_all() if i.location})
+                types = sorted({(i.item_type or "") for i in self.store.list_all() if i.item_type})
+                if hasattr(self, "_inv_loc_combo"):
+                    self._inv_loc_combo["values"] = [""] + locs
+                if hasattr(self, "_inv_type_combo"):
+                    self._inv_type_combo["values"] = [""] + types
+                if hasattr(self, "_inv_cat_combo"):
+                    self._inv_cat_combo["values"] = [""] + sorted(self._cat_id_by_label.keys())
+                if hasattr(self, "_inv_sup_combo"):
+                    self._inv_sup_combo["values"] = [""] + sorted(self._sup_id_by_label.keys())
             except InventoryError as exc:
                 self._items_cache = []
                 self._show_detail_message(str(exc), error=True)
         self._apply_table_filter()
 
+    def _refresh_catalog_maps(self) -> None:
+        self._cat_name_by_id = {}
+        self._sup_name_by_id = {}
+        self._cat_id_by_label = {}
+        self._sup_id_by_label = {}
+        if not self.store:
+            return
+        try:
+            if hasattr(self.store, "list_categories"):
+                for c in self.store.list_categories():
+                    self._cat_name_by_id[c.id] = c.name
+                    self._cat_id_by_label[c.name] = c.id
+            if hasattr(self.store, "list_suppliers"):
+                for s in self.store.list_suppliers():
+                    self._sup_name_by_id[s.id] = s.name
+                    self._sup_id_by_label[s.name] = s.id
+        except Exception:  # noqa: BLE001
+            pass
+
     def _apply_table_filter(self) -> None:
         query = self.table_filter.get().strip().lower()
         self.tree.delete(*self.tree.get_children())
         rows = self._items_cache
-        if self._location_filter:
+        # When filter_items already applied query/location/type/alert, only apply banner location if needed
+        if self._location_filter and not self.inv_location_filter.get().strip():
             loc = self._location_filter.lower()
             rows = [i for i in rows if (i.location or "").lower() == loc]
-        if query:
+        if query and not hasattr(self.store, "filter_items"):
             rows = [
                 i
                 for i in rows
@@ -4044,6 +5015,18 @@ class SynergyApp(tk.Tk):
                 or query in (i.item_type or "").lower()
                 or query in i.sys_sku.lower()
             ]
+        loc_f = self.inv_location_filter.get().strip().lower()
+        type_f = self.inv_type_filter.get().strip().lower()
+        alert_f = self.inv_alert_filter.get().strip()
+        if loc_f and not hasattr(self.store, "filter_items"):
+            rows = [i for i in rows if (i.location or "").lower() == loc_f]
+        if type_f and not hasattr(self.store, "filter_items"):
+            rows = [i for i in rows if (i.item_type or "").lower() == type_f]
+        if alert_f and not hasattr(self.store, "filter_items"):
+            if alert_f == "any":
+                rows = [i for i in rows if stock_alert_level(i)]
+            else:
+                rows = [i for i in rows if stock_alert_level(i) == alert_f]
         for idx, item in enumerate(rows):
             tags = ["even" if idx % 2 else "odd"]
             level = stock_alert_level(item)
@@ -4057,13 +5040,7 @@ class SynergyApp(tk.Tk):
                 alert = f"NEAR +{NEAR_MIN_WITHIN}"
             else:
                 alert = ""
-            # Prefer English; fall back to shaped Arabic so Treeview stays readable
-            if item.description.strip():
-                desc = item.description.strip()
-            elif item.description_ar:
-                desc = arabic_ui_text(item.description_ar)
-            else:
-                desc = ""
+            desc = item_description_ui(item)
             loc = arabic_ui_text(item.location) if contains_arabic(item.location) else (item.location or "")
             typ = arabic_ui_text(item.item_type) if contains_arabic(item.item_type) else (item.item_type or "")
             self.tree.insert(
@@ -4239,7 +5216,11 @@ class SynergyApp(tk.Tk):
                 values=(
                     row.sys_sku,
                     row.sku,
-                    row.description,
+                    (
+                        arabic_ui_text(row.description)
+                        if contains_arabic(row.description)
+                        else row.description
+                    ),
                     row.on_hand,
                     f"{row.avg_monthly_out:g}",
                     f"{row.pred_out_next_month:g}",
@@ -4331,6 +5312,16 @@ class SynergyApp(tk.Tk):
         for idx, mov in enumerate(movs):
             parity = "even" if idx % 2 else "odd"
             direction_tag = "in" if mov.direction.upper() == "IN" else "out"
+            loc = (
+                arabic_ui_text(mov.location)
+                if contains_arabic(mov.location)
+                else (mov.location or "")
+            )
+            supplier = (
+                arabic_ui_text(mov.supplier)
+                if contains_arabic(mov.supplier)
+                else (mov.supplier or "—")
+            ) or "—"
             self.report_tree.insert(
                 "",
                 tk.END,
@@ -4344,9 +5335,9 @@ class SynergyApp(tk.Tk):
                     mov.qty,
                     mov.qty_before,
                     mov.qty_after,
-                    mov.location,
+                    loc,
                     mov.invoice_no or "—",
-                    mov.supplier or "—",
+                    supplier,
                 ),
                 tags=(parity, direction_tag),
             )
@@ -4466,6 +5457,16 @@ class SynergyApp(tk.Tk):
         for idx, mov in enumerate(rows):
             parity = "even" if idx % 2 else "odd"
             direction_tag = "in" if mov.direction.upper() == "IN" else "out"
+            loc = (
+                arabic_ui_text(mov.location)
+                if contains_arabic(mov.location)
+                else (mov.location or "")
+            )
+            supplier = (
+                arabic_ui_text(mov.supplier)
+                if contains_arabic(mov.supplier)
+                else (mov.supplier or "—")
+            ) or "—"
             self.audit_tree.insert(
                 "",
                 tk.END,
@@ -4478,9 +5479,9 @@ class SynergyApp(tk.Tk):
                     mov.qty,
                     mov.qty_before,
                     mov.qty_after,
-                    mov.location,
+                    loc,
                     mov.invoice_no or "—",
-                    mov.supplier or "—",
+                    supplier,
                 ),
                 tags=(parity, direction_tag),
             )
@@ -4523,16 +5524,19 @@ class SynergyApp(tk.Tk):
             ]
         for idx, inv in enumerate(rows):
             parity = "even" if idx % 2 else "odd"
-            notes = inv.notes.replace("\n", " ")
-            if len(notes) > 60:
-                notes = notes[:57] + "…"
+            notes = truncate_ui(inv.notes.replace("\n", " "), 60) if inv.notes else "—"
+            supplier = (
+                arabic_ui_text(inv.supplier)
+                if contains_arabic(inv.supplier)
+                else (inv.supplier or "—")
+            ) or "—"
             self.invoice_tree.insert(
                 "",
                 tk.END,
                 iid=inv.invoice_no,
                 values=(
                     inv.invoice_no,
-                    inv.supplier or "—",
+                    supplier,
                     inv.invoice_date or "—",
                     notes or "—",
                     inv.attachment_name or "—",
@@ -4576,15 +5580,28 @@ class SynergyApp(tk.Tk):
         attach = inv.attachment_name or "None"
         path = self.store.invoice_attachment_path(invoice_no) if self.store else None
         path_line = str(path) if path else "(no file on disk)"
-        self.invoice_detail_var.set(
+        supplier = (
+            arabic_ui_text(inv.supplier)
+            if contains_arabic(inv.supplier)
+            else (inv.supplier or "—")
+        )
+        notes = arabic_ui_text(inv.notes) if contains_arabic(inv.notes) else (inv.notes or "—")
+        detail = (
             f"Invoice: {inv.invoice_no}\n"
-            f"Supplier: {inv.supplier or '—'}\n"
+            f"Supplier: {supplier}\n"
             f"Date: {inv.invoice_date or '—'}\n"
             f"Receives linked: {inv.receive_count}\n"
             f"Attachment: {attach}\n"
             f"{path_line}\n\n"
-            f"Notes:\n{inv.notes or '—'}"
+            f"Notes:\n{notes}"
         )
+        self.invoice_detail_var.set(detail)
+        if hasattr(self, "invoice_detail_lbl"):
+            arabic = contains_arabic(inv.supplier) or contains_arabic(inv.notes)
+            self.invoice_detail_lbl.configure(
+                font=(self.font_ar if arabic else self.font_ui, 11),
+                justify="right" if arabic and contains_arabic(inv.notes) else "left",
+            )
 
     def _selected_invoice(self) -> InvoiceRecord | None:
         if not self.store:
@@ -4769,6 +5786,91 @@ class SynergyApp(tk.Tk):
             return
         self._do_reimport(seed, already_confirmed=True)
 
+    def _refresh_backup_status(self) -> None:
+        var = getattr(self, "_backup_status_var", None)
+        if var is None:
+            return
+        if not self.store or not hasattr(self.store, "get_meta"):
+            var.set("Last backup: —")
+            return
+        try:
+            when = self.store.get_meta("last_backup_at", "")
+            path = self.store.get_meta("last_backup_path", "")
+        except Exception:
+            var.set("Last backup: —")
+            return
+        if when and path:
+            var.set(f"Last backup: {when} · {path}")
+        elif when:
+            var.set(f"Last backup: {when}")
+        else:
+            var.set("Last backup: never")
+
+    def _backup_vault(self) -> None:
+        if not self.store:
+            return
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = filedialog.asksaveasfilename(
+            title=f"{APP_TITLE} — backup vault",
+            defaultextension=".zip",
+            filetypes=[("Vault backup zip", "*.zip"), ("All files", "*.*")],
+            initialfile=f"vault-backup-{stamp}.zip",
+            initialdir=str(Path.home() / "Downloads"),
+            parent=self,
+        )
+        if not path:
+            return
+        try:
+            out = self.store.backup_vault(Path(path))
+            self._refresh_backup_status()
+            self.status_var.set(f"Vault backed up · {out.name}")
+            messagebox.showinfo(
+                APP_TITLE,
+                f"Vault backup saved to:\n{out}",
+                parent=self,
+            )
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Backup failed:\n{exc}", parent=self)
+
+    def _restore_vault(self) -> None:
+        if not self.store:
+            return
+        if self._lan_mode or isinstance(self.store, RemoteStore):
+            messagebox.showerror(
+                APP_TITLE,
+                "Restore the vault on the host PC (offline), not as a LAN client.",
+                parent=self,
+            )
+            return
+        path = filedialog.askopenfilename(
+            title=f"{APP_TITLE} — restore vault backup",
+            filetypes=[
+                ("Vault backup zip", "*.zip"),
+                ("All files", "*.*"),
+            ],
+            initialdir=str(Path.home() / "Downloads"),
+            parent=self,
+        )
+        if not path:
+            return
+        if not messagebox.askyesno(
+            APP_TITLE,
+            "Restore will replace the current vault with this backup.\n"
+            "Unsaved in-memory work will be lost. Continue?",
+            parent=self,
+        ):
+            return
+        try:
+            self.store.restore_vault(Path(path))
+            self.db_path_var.set(str(self.store.path))
+            self._reload_dashboard()
+            self._reload_table()
+            self._refresh_backup_status()
+            self.status_var.set(f"Vault restored · {Path(path).name}")
+            messagebox.showinfo(APP_TITLE, "Vault restored successfully.", parent=self)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Restore failed:\n{exc}", parent=self)
+
     def _sync_sheet_master(self) -> None:
         """Safe sync — user always picks which workbook to pull master data from."""
         seed = self._pick_workbook(
@@ -4853,20 +5955,27 @@ class SynergyApp(tk.Tk):
                     self.table_filter.set("")
                     self._apply_table_filter()
                     items = self.store.list_by_location(location)
-                    self.location_banner.set(f"Location filter: {location}  ·  {len(items)} SKU(s)")
+                    loc_ui = arabic_ui_text(location) if contains_arabic(location) else location
+                    self.location_banner.set(
+                        f"Location filter: {loc_ui}  ·  {len(items)} SKU(s)"
+                    )
                     self._show_detail_location(location, items)
-                    self.status_var.set(f"Shelf · {location}")
+                    self.status_var.set(f"Shelf · {loc_ui}")
                 else:
                     items = self.store.list_by_location(location)
+                    loc_ui = arabic_ui_text(location) if contains_arabic(location) else location
                     if not items:
-                        self._show_result_message(f"No SKUs on shelf '{location}'.", error=True)
+                        self._show_result_message(f"No SKUs on shelf '{loc_ui}'.", error=True)
                     else:
-                        lines = [f"{i.sku:<16} {i.qty_on_hand:>4}  {i.description}" for i in items]
+                        lines = [
+                            f"{i.sku:<16} {i.qty_on_hand:>4}  {item_description_ui(i)}"
+                            for i in items
+                        ]
                         self._show_result_message(
-                            f"Shelf {location}  ·  {len(items)} SKU(s)",
+                            f"Shelf {loc_ui}  ·  {len(items)} SKU(s)",
                             hint="\n".join(lines[:12]) + ("\n…" if len(lines) > 12 else ""),
                         )
-                    self.status_var.set(f"Shelf · {location}")
+                    self.status_var.set(f"Shelf · {loc_ui}")
             else:
                 self._handle_sku(code)
         except InventoryError as exc:
@@ -4886,8 +5995,6 @@ class SynergyApp(tk.Tk):
                     self.scan_card,
                     flash=C["blue_soft"],
                     rest=C["surface"],
-                    steps=28,
-                    delay_ms=24,
                 )
                 self._focus_scan()
 
@@ -5038,6 +6145,25 @@ class SynergyApp(tk.Tk):
         y = max(0, (sh - h) // 3)
         self.geometry(f"{w}x{h}+{x}+{y}")
 
+    def _reset_stuck_modal(self) -> None:
+        """Clear a leftover modal flag when no grab is active (Wayland/grab failures)."""
+        try:
+            if self._modal_open and not self.grab_current():
+                self._modal_open = False
+        except tk.TclError:
+            self._modal_open = False
+
+    def _begin_modal(self) -> bool:
+        """Return True if a modal may open; False if one is already active."""
+        self._reset_stuck_modal()
+        if self._modal_open:
+            return False
+        self._modal_open = True
+        return True
+
+    def _end_modal(self) -> None:
+        self._modal_open = False
+
     def _place_modal(
         self, win: tk.Toplevel, preferred_w: int, preferred_h: int
     ) -> tuple[int, int, int, int]:
@@ -5083,18 +6209,46 @@ class SynergyApp(tk.Tk):
         return w, h, x, y
 
     def _fade_modal(self, win: tk.Toplevel, *, w: int, h: int, x: int, y: int) -> None:
-        """Keep modals fully opaque — alpha fades were leaving dialogs invisible."""
+        """Opaque modal settle — short lift/reposition, never alpha-fade (Wayland)."""
+        self._cancel_anim("scan_pulse")
+        self._cancel_anim("page_switch")
         try:
             win.attributes("-alpha", 1.0)
         except tk.TclError:
             pass
-        # Ensure geometry sticks after grab/transient
+        # Start a few px lower, then settle to final geometry (feels like a soft land)
+        start_y = y + 10
         try:
-            win.geometry(f"{w}x{h}+{x}+{y}")
+            win.geometry(f"{w}x{h}+{x}+{start_y}")
             win.deiconify()
             win.lift()
         except tk.TclError:
-            pass
+            return
+
+        def settle(i: int = 0) -> None:
+            steps = 12
+            if not win.winfo_exists():
+                self._anim_jobs.pop("modal_settle", None)
+                return
+            if i >= steps:
+                try:
+                    win.geometry(f"{w}x{h}+{x}+{y}")
+                    win.lift()
+                except tk.TclError:
+                    pass
+                self._anim_jobs.pop("modal_settle", None)
+                return
+            t = _ease_smooth(i / max(1, steps - 1))
+            cy = int(round(start_y + (y - start_y) * t))
+            try:
+                win.geometry(f"{w}x{h}+{x}+{cy}")
+            except tk.TclError:
+                self._anim_jobs.pop("modal_settle", None)
+                return
+            self._anim_jobs["modal_settle"] = self.after(14, lambda: settle(i + 1))
+
+        self._cancel_anim("modal_settle")
+        settle(0)
 
     def _modal_choice_btn(
         self,
@@ -5152,11 +6306,12 @@ class SynergyApp(tk.Tk):
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6, 0))
 
         def _compact(parent_f: tk.Misc, text: str, command, *, primary: bool) -> tk.Label:
+            secondary_bg = C["surface_2"] if self.brand.polish else C["surface"]
             btn = tk.Label(
                 parent_f,
                 text=text,
                 font=(self.font_ui, 12, "bold" if primary else "normal"),
-                bg=C["blue"] if primary else C["surface"],
+                bg=C["blue"] if primary else secondary_bg,
                 fg="#FFFFFF" if primary else C["ink"],
                 padx=16,
                 pady=10,
@@ -5176,7 +6331,11 @@ class SynergyApp(tk.Tk):
                 )
                 btn.bind(
                     "<Leave>",
-                    lambda _e: btn.configure(highlightbackground=C["line"], fg=C["ink"]),
+                    lambda _e: btn.configure(
+                        highlightbackground=C["line"],
+                        fg=C["ink"],
+                        bg=secondary_bg,
+                    ),
                 )
             return btn
 
@@ -5186,14 +6345,8 @@ class SynergyApp(tk.Tk):
 
     def _item_blurb(self, item: Item) -> tuple[str, str]:
         """English + Arabic lines for modal headers (trimmed for compact popups)."""
-        desc = (item.description or "").strip()
-        if contains_arabic(desc):
-            desc = arabic_ui_text(desc)
-        if len(desc) > 72:
-            desc = desc[:69].rstrip() + "…"
-        ar = arabic_ui_text(item.description_ar) if item.description_ar else ""
-        if len(ar) > 48:
-            ar = ar[:45].rstrip() + "…"
+        desc = truncate_ui(item.description or "", 72)
+        ar = truncate_ui(item.description_ar or "", 48) if item.description_ar else ""
         return desc, ar
 
     def _open_action_modal(
@@ -5204,16 +6357,60 @@ class SynergyApp(tk.Tk):
         win.title(title)
         win.configure(bg=C["surface"])
         win.transient(self)
-        win.grab_set()
         win.resizable(False, False)
-        w, _h, _x, _y = self._place_modal(win, preferred_w, preferred_h)
+        try:
+            win.attributes("-alpha", 1.0)
+        except tk.TclError:
+            pass
+        # Polish modals need a little extra height for the title row
+        prefer_h = preferred_h + (36 if self.brand.polish else 0)
+        w, _h, _x, _y = self._place_modal(win, preferred_w, prefer_h)
 
         shell = tk.Frame(win, bg=C["surface"], padx=20, pady=14)
         shell.pack(fill=tk.BOTH, expand=True)
+        if self.brand.polish:
+            head = tk.Frame(shell, bg=C["surface"])
+            head.pack(fill=tk.X, pady=(0, 10))
+            tk.Label(
+                head,
+                text=title,
+                font=(self.font_ui, 14, "bold"),
+                fg=C["ink"],
+                bg=C["surface"],
+                anchor="w",
+            ).pack(anchor="w")
+            tk.Frame(shell, bg=C["line"], height=1).pack(fill=tk.X, pady=(0, 12))
         body = tk.Frame(shell, bg=C["surface"])
         body.pack(fill=tk.BOTH, expand=True)
         footer = tk.Frame(shell, bg=C["surface"])
         footer.pack(fill=tk.X, pady=(8, 0))
+
+        def _release_grab(_event=None) -> None:
+            try:
+                win.grab_release()
+            except tk.TclError:
+                pass
+
+        win.bind("<Destroy>", _release_grab, add="+")
+
+        # Don't let page/scan pulses fight the modal
+        self._cancel_anim("scan_pulse")
+        self._cancel_anim("page_switch")
+        self._cancel_anim("scan_card")
+
+        # grab_set requires a mapped window (Wayland/Fedora often fails otherwise)
+        win.update_idletasks()
+        try:
+            win.deiconify()
+            win.lift()
+            win.focus_force()
+            win.wait_visibility()
+        except tk.TclError:
+            pass
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
         return win, body, footer, w
 
     def _finish_action_modal(
@@ -5229,16 +6426,179 @@ class SynergyApp(tk.Tk):
         win.update_idletasks()
         return self._fit_modal(win, preferred_w)
 
+    def _bulk_edit_selected(self) -> None:
+        if not self.store or not hasattr(self.store, "set_item_catalog"):
+            return
+        sel = list(self.tree.selection())
+        if not sel:
+            messagebox.showinfo(APP_TITLE, "Select one or more SKUs first.", parent=self)
+            return
+        self._refresh_catalog_maps()
+        cat = simpledialog.askstring(
+            "Bulk edit",
+            "Category name (blank = skip):",
+            parent=self,
+        )
+        if cat is None:
+            return
+        sup = simpledialog.askstring(
+            "Bulk edit",
+            "Supplier name (blank = skip):",
+            parent=self,
+        )
+        if sup is None:
+            return
+        track = simpledialog.askstring(
+            "Bulk edit",
+            "Tracking mode none|lot|serial (blank = skip):",
+            parent=self,
+        )
+        if track is None:
+            return
+        cat_id = self._cat_id_by_label.get((cat or "").strip()) if cat else None
+        if cat and cat.strip() and cat_id is None and hasattr(self.store, "upsert_category"):
+            created = self.store.upsert_category(cat.strip())
+            cat_id = created.id
+            self._refresh_catalog_maps()
+        sup_id = self._sup_id_by_label.get((sup or "").strip()) if sup else None
+        if sup and sup.strip() and sup_id is None and hasattr(self.store, "upsert_supplier"):
+            created = self.store.upsert_supplier(sup.strip())
+            sup_id = created.id
+            self._refresh_catalog_maps()
+        mode = (track or "").strip().lower() or None
+        if mode and mode not in ("none", "lot", "serial"):
+            messagebox.showerror(APP_TITLE, "Tracking must be none, lot, or serial.", parent=self)
+            return
+        n = 0
+        for iid in sel:
+            kwargs = {}
+            if cat_id is not None:
+                kwargs["category_id"] = cat_id
+            if sup_id is not None:
+                kwargs["supplier_id"] = sup_id
+            if mode:
+                kwargs["track_mode"] = mode
+            if kwargs:
+                self.store.set_item_catalog(iid, **kwargs)
+                n += 1
+        self._reload_table()
+        self.status_var.set(f"Updated catalog on {n} SKU(s)")
+
+    def _edit_item_catalog(self, sys_sku: str) -> None:
+        if not self.store or not hasattr(self.store, "set_item_catalog"):
+            return
+        item = self.store.get_by_sys_sku(sys_sku)
+        if not item:
+            return
+        self._refresh_catalog_maps()
+        cat = simpledialog.askstring(
+            "Catalog",
+            "Category:",
+            initialvalue=self._cat_name_by_id.get(item.category_id or -1, ""),
+            parent=self,
+        )
+        if cat is None:
+            return
+        sup = simpledialog.askstring(
+            "Catalog",
+            "Supplier:",
+            initialvalue=self._sup_name_by_id.get(item.supplier_id or -1, ""),
+            parent=self,
+        )
+        if sup is None:
+            return
+        track = simpledialog.askstring(
+            "Catalog",
+            "Tracking (none|lot|serial):",
+            initialvalue=item.track_mode or "none",
+            parent=self,
+        )
+        if track is None:
+            return
+        cat_id = None
+        if cat.strip():
+            cat_id = self._cat_id_by_label.get(cat.strip())
+            if cat_id is None:
+                cat_id = self.store.upsert_category(cat.strip()).id
+        else:
+            cat_id = 0
+        sup_id = None
+        if sup.strip():
+            sup_id = self._sup_id_by_label.get(sup.strip())
+            if sup_id is None:
+                sup_id = self.store.upsert_supplier(sup.strip()).id
+        else:
+            sup_id = 0
+        mode = (track or "none").strip().lower() or "none"
+        try:
+            self.store.set_item_catalog(
+                sys_sku, category_id=cat_id, supplier_id=sup_id, track_mode=mode
+            )
+            self._reload_table()
+            refreshed = self.store.get_by_sys_sku(sys_sku)
+            if refreshed:
+                self._show_detail_item(refreshed)
+            self.status_var.set("Catalog updated")
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
+
+    def _prompt_add_lot(self, sys_sku: str) -> None:
+        if not self.store or not hasattr(self.store, "upsert_lot"):
+            return
+        code = simpledialog.askstring("Lot", "Lot code:", parent=self)
+        if not code:
+            return
+        qty = simpledialog.askinteger("Lot", "Qty:", parent=self, minvalue=0, initialvalue=1)
+        if qty is None:
+            return
+        expiry = simpledialog.askstring("Lot", "Expiry YYYY-MM-DD:", parent=self) or ""
+        item = self.store.get_by_sys_sku(sys_sku)
+        loc = item.location if item else ""
+        try:
+            self.store.upsert_lot(sys_sku, code, qty, location=loc, expiry=expiry)
+            if item:
+                self._show_detail_item(item)
+            self.status_var.set(f"Lot {code} saved")
+            if hasattr(self, "_reload_dashboard"):
+                try:
+                    self._reload_dashboard()
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
+
+    def _prompt_add_serial(self, sys_sku: str) -> None:
+        if not self.store or not hasattr(self.store, "add_serial"):
+            return
+        serial = simpledialog.askstring("Serial", "Serial number:", parent=self)
+        if not serial:
+            return
+        item = self.store.get_by_sys_sku(sys_sku)
+        loc = item.location if item else ""
+        try:
+            self.store.add_serial(sys_sku, serial, location=loc)
+            if item:
+                self._show_detail_item(item)
+            self.status_var.set(f"Serial {serial} added")
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
+
     def _prompt_add_sku(self) -> None:
         """Modal form to create a single warehouse SKU with full item fields."""
         if not self.store:
             self.status_var.set("Warehouse not open.")
             return
-        # Recover if a prior modal crashed while the flag was set
-        self._modal_open = True
+        if not self._begin_modal():
+            return
         saved: dict[str, Item | None] = {"item": None}
         preferred_w = 560
-        win, body, footer, w = self._open_action_modal("Add SKU", preferred_w, 520)
+        try:
+            win, body, footer, w = self._open_action_modal("Add SKU", preferred_w, 520)
+        except tk.TclError as exc:
+            self._end_modal()
+            messagebox.showerror(APP_TITLE, f"Could not open Add SKU:\n{exc}", parent=self)
+            return
+        entry_bg = C["surface_2"] if self.brand.polish else C["surface"]
 
         tk.Label(
             body,
@@ -5295,7 +6655,7 @@ class SynergyApp(tk.Tk):
                 cell,
                 textvariable=var,
                 font=entry_font,
-                bg=C["surface"],
+                bg=entry_bg,
                 fg=C["ink"],
                 relief="flat",
                 highlightthickness=1,
@@ -5373,8 +6733,10 @@ class SynergyApp(tk.Tk):
         w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
         self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(40, lambda: (entries["sku"].focus_force()))
-        self.wait_window(win)
-        self._modal_open = False
+        try:
+            self.wait_window(win)
+        finally:
+            self._end_modal()
 
         item = saved["item"]
         if item is None:
@@ -5383,13 +6745,169 @@ class SynergyApp(tk.Tk):
         self._reload_table()
         self._select_item(item)
         self.status_var.set(f"Added · Sys {item.sys_sku}  ·  {item.sku}")
+        self._preview_item_label(item)
+
+    def _selected_inventory_item(self) -> Item | None:
+        if not self.store:
+            return None
+        sel = self.tree.selection()
+        sys_sku = sel[0] if sel else getattr(self, "_selected_sys_sku", None)
+        if not sys_sku:
+            messagebox.showinfo(APP_TITLE, "Select a SKU in the stock list first.", parent=self)
+            return None
+        item = self.store.get_by_sys_sku(str(sys_sku))
+        if item is None:
+            messagebox.showerror(APP_TITLE, "Selected SKU was not found.", parent=self)
+        return item
+
+    def _label_selected_item(self) -> None:
+        item = self._selected_inventory_item()
+        if item:
+            self._preview_item_label(item)
+
+    def _preview_item_label(self, item: Item) -> None:
+        """Show a scannable label preview with Save PNG/PDF and Print."""
+        try:
+            image = render_item_label(item)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"Could not render label:\n{exc}", parent=self)
+            return
+
+        from PIL import Image as PILImage
+        from PIL import ImageTk
+
+        if not self._begin_modal():
+            return
+        preferred_w = 560
+        try:
+            win, body, footer, w = self._open_action_modal(
+                f"Label · {item.sys_sku}", preferred_w, 520
+            )
+        except tk.TclError as exc:
+            self._end_modal()
+            messagebox.showerror(APP_TITLE, f"Could not open label preview:\n{exc}", parent=self)
+            return
+
+        tk.Label(
+            body,
+            text="SKU label",
+            font=(self.font_ui, 16, "bold"),
+            fg=C["ink"],
+            bg=C["surface"],
+        ).pack(anchor="w")
+        tk.Label(
+            body,
+            text="Barcode encodes Sys SKU — scan it to look up this item.",
+            font=(self.font_ui, 10),
+            fg=C["muted"],
+            bg=C["surface"],
+            wraplength=max(280, w - 48),
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(4, 10))
+
+        max_w = max(320, w - 48)
+        if image.width > max_w:
+            scale = max_w / image.width
+            preview = image.resize(
+                (max_w, max(1, int(image.height * scale))),
+                PILImage.Resampling.LANCZOS,
+            )
+        else:
+            preview = image
+        photo = ImageTk.PhotoImage(preview)
+        frame = tk.Frame(
+            body,
+            bg=C["surface"],
+            highlightthickness=1,
+            highlightbackground=C["line"],
+        )
+        frame.pack(fill=tk.BOTH, expand=True)
+        lbl = tk.Label(frame, image=photo, bg="#FFFFFF")
+        lbl.image = photo  # type: ignore[attr-defined]
+        lbl.pack(padx=8, pady=8)
+
+        def close(_event=None) -> None:
+            win.destroy()
+
+        def do_save_png() -> None:
+            path = filedialog.asksaveasfilename(
+                parent=win,
+                title="Save label PNG",
+                defaultextension=".png",
+                filetypes=[("PNG image", "*.png"), ("All files", "*.*")],
+                initialfile=f"label-{item.sys_sku}.png",
+            )
+            if not path:
+                return
+            try:
+                save_png(image, path)
+                self.status_var.set(f"Label PNG saved · {path}")
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror(APP_TITLE, f"Save failed:\n{exc}", parent=win)
+
+        def do_save_pdf() -> None:
+            path = filedialog.asksaveasfilename(
+                parent=win,
+                title="Save label PDF",
+                defaultextension=".pdf",
+                filetypes=[("PDF document", "*.pdf"), ("All files", "*.*")],
+                initialfile=f"label-{item.sys_sku}.pdf",
+            )
+            if not path:
+                return
+            try:
+                save_pdf(image, path)
+                self.status_var.set(f"Label PDF saved · {path}")
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror(APP_TITLE, f"Save failed:\n{exc}", parent=win)
+
+        def do_print() -> None:
+            try:
+                temp = write_temp_png(image, prefix=f"label-{item.sys_sku}-")
+                self._open_path(temp)
+                self.status_var.set("Label opened for printing")
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror(APP_TITLE, f"Print prep failed:\n{exc}", parent=win)
+
+        actions = tk.Frame(footer, bg=C["surface"])
+        actions.pack(fill=tk.X, pady=(4, 0))
+        for text, cmd, primary in (
+            ("Save PNG…", do_save_png, True),
+            ("Save PDF…", do_save_pdf, False),
+            ("Print…", do_print, False),
+            ("Close", close, False),
+        ):
+            self._mini_chip(actions, text, cmd, primary=primary)
+
+        tk.Label(
+            footer,
+            text="Sys SKU barcode  ·  Esc closes",
+            font=(self.font_ui, 9),
+            fg=C["muted"],
+            bg=C["surface"],
+        ).pack(anchor="w", pady=(8, 0))
+
+        win.bind("<Escape>", close)
+        win.protocol("WM_DELETE_WINDOW", close)
+        w2, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
+        self._fade_modal(win, w=w2, h=h, x=x, y=y)
+        try:
+            self.wait_window(win)
+        finally:
+            self._end_modal()
 
     def _prompt_in_or_out(self, item: Item) -> str | None:
         """Ask for In / Out when the user hasn't selected a move mode yet."""
-        self._modal_open = True
+        if not self._begin_modal():
+            return None
         chosen: dict[str, str | None] = {"value": None}
         preferred_w = 460
-        win, body, footer, w = self._open_action_modal("Choose action", preferred_w, 440)
+        try:
+            win, body, footer, w = self._open_action_modal("Choose action", preferred_w, 440)
+        except tk.TclError:
+            self._end_modal()
+            return None
         wrap = max(240, w - 56)
         desc, ar = self._item_blurb(item)
 
@@ -5421,10 +6939,13 @@ class SynergyApp(tk.Tk):
                 justify="right",
                 wraplength=wrap,
             ).pack(anchor="e")
+        loc_line = item.location or "no location"
+        if contains_arabic(loc_line):
+            loc_line = arabic_ui_text(loc_line)
         tk.Label(
             body,
-            text=f"On hand {item.qty_on_hand}  ·  {item.location or 'no location'}",
-            font=(self.font_ui, 10),
+            text=f"On hand {item.qty_on_hand}  ·  {loc_line}",
+            font=(self.font_ar if contains_arabic(item.location or "") else self.font_ui, 10),
             fg=C["ink"],
             bg=C["surface"],
         ).pack(anchor="w", pady=(4, 10))
@@ -5496,16 +7017,23 @@ class SynergyApp(tk.Tk):
         w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
         self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(40, win.focus_force)
-        self.wait_window(win)
-        self._modal_open = False
+        try:
+            self.wait_window(win)
+        finally:
+            self._end_modal()
         return chosen["value"]
 
     def _prompt_qty(self, item: Item, *, direction: str) -> int | None:
-        self._modal_open = True
+        if not self._begin_modal():
+            return None
         result: dict[str, int | None] = {"value": None}
         preferred_w = 460
         title = "Quantity — Receiving" if direction == "IN" else "Quantity — Out"
-        win, body, footer, w = self._open_action_modal(title, preferred_w, 380)
+        try:
+            win, body, footer, w = self._open_action_modal(title, preferred_w, 380)
+        except tk.TclError:
+            self._end_modal()
+            return None
         wrap = max(240, w - 56)
         action = "receive" if direction == "IN" else "remove"
         desc, ar = self._item_blurb(item)
@@ -5536,10 +7064,13 @@ class SynergyApp(tk.Tk):
                 justify="center",
                 wraplength=wrap,
             ).pack(anchor="center", pady=(2, 0))
+        loc_line = item.location or "no location"
+        if contains_arabic(loc_line):
+            loc_line = arabic_ui_text(loc_line)
         tk.Label(
             body,
-            text=f"On hand {item.qty_on_hand}  ·  {item.location or 'no location'}",
-            font=(self.font_ui, 10),
+            text=f"On hand {item.qty_on_hand}  ·  {loc_line}",
+            font=(self.font_ar if contains_arabic(item.location or "") else self.font_ui, 10),
             fg=C["ink"],
             bg=C["surface"],
         ).pack(anchor="center", pady=(6, 14))
@@ -5594,16 +7125,24 @@ class SynergyApp(tk.Tk):
         w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
         self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(30, lambda: (entry.focus_force(), entry.selection_range(0, tk.END)))
-        self.wait_window(win)
-        self._modal_open = False
+        try:
+            self.wait_window(win)
+        finally:
+            self._end_modal()
         return result["value"]
 
     def _prompt_invoice(self, item: Item, qty: int) -> dict[str, str] | None:
         """Collect invoice header details + optional attachment for Receiving."""
-        self._modal_open = True
+        if not self._begin_modal():
+            return None
         result: dict[str, dict[str, str] | None] = {"value": None}
         preferred_w = 520
-        win, body, footer, w = self._open_action_modal("Invoice details", preferred_w, 560)
+        try:
+            win, body, footer, w = self._open_action_modal("Invoice details", preferred_w, 560)
+        except tk.TclError:
+            self._end_modal()
+            return None
+        entry_bg = C["surface_2"] if self.brand.polish else C["surface"]
 
         tk.Label(
             body,
@@ -5642,7 +7181,7 @@ class SynergyApp(tk.Tk):
                 body,
                 textvariable=var,
                 font=(self.font_mono if mono else self.font_ui, 13 if mono else 12),
-                bg=C["surface"],
+                bg=entry_bg,
                 fg=C["ink"],
                 relief="flat",
                 highlightthickness=1,
@@ -5664,7 +7203,7 @@ class SynergyApp(tk.Tk):
             body,
             height=3,
             font=(self.font_ui, 11),
-            bg=C["surface"],
+            bg=entry_bg,
             fg=C["ink"],
             relief="flat",
             highlightthickness=1,
@@ -5677,6 +7216,15 @@ class SynergyApp(tk.Tk):
 
         attach_row = tk.Frame(body, bg=C["surface"])
         attach_row.pack(fill=tk.X, pady=(12, 0))
+
+        def _lookup_invoice(key: str):
+            getter = getattr(self.store, "get_invoice", None) if self.store else None
+            if not callable(getter):
+                return None
+            try:
+                return getter(key)
+            except Exception:  # noqa: BLE001
+                return None
 
         def pick_attach() -> None:
             path = filedialog.askopenfilename(
@@ -5697,8 +7245,8 @@ class SynergyApp(tk.Tk):
         def clear_attach() -> None:
             attach_path["path"] = None
             existing = None
-            if self.store and inv_var.get().strip():
-                existing = self.store.get_invoice(inv_var.get().strip())
+            if inv_var.get().strip():
+                existing = _lookup_invoice(inv_var.get().strip())
             if existing and existing.attachment_name and attach_label.get() == existing.attachment_name:
                 attach_label.set(f"Kept on file: {existing.attachment_name}")
             else:
@@ -5720,12 +7268,10 @@ class SynergyApp(tk.Tk):
         ).pack(anchor="w", pady=(8, 0))
 
         def prefill_existing(_event=None) -> None:
-            if not self.store:
-                return
             key = inv_var.get().strip()
             if not key:
                 return
-            existing = self.store.get_invoice(key)
+            existing = _lookup_invoice(key)
             if not existing:
                 return
             if not supplier_var.get().strip():
@@ -5782,15 +7328,22 @@ class SynergyApp(tk.Tk):
         w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
         self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(30, lambda: inv_entry.focus_force())
-        self.wait_window(win)
-        self._modal_open = False
+        try:
+            self.wait_window(win)
+        finally:
+            self._end_modal()
         return result["value"]
 
     def _prompt_out_reason(self, item: Item, qty: int) -> str | None:
-        self._modal_open = True
+        if not self._begin_modal():
+            return None
         chosen: dict[str, str | None] = {"value": None}
         preferred_w = 440
-        win, body, footer, w = self._open_action_modal("Choose Out reason", preferred_w, 400)
+        try:
+            win, body, footer, w = self._open_action_modal("Choose Out reason", preferred_w, 400)
+        except tk.TclError:
+            self._end_modal()
+            return None
 
         tk.Label(
             body,
@@ -5859,8 +7412,10 @@ class SynergyApp(tk.Tk):
         w, h, x, y = self._finish_action_modal(win, preferred_w=preferred_w)
         self._fade_modal(win, w=w, h=h, x=x, y=y)
         win.after(40, win.focus_force)
-        self.wait_window(win)
-        self._modal_open = False
+        try:
+            self.wait_window(win)
+        finally:
+            self._end_modal()
         return chosen["value"]
 
 

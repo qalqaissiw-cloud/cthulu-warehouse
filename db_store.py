@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import zipfile
 from copy import copy
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -24,7 +25,7 @@ from openpyxl import load_workbook
 Direction = Literal["IN", "OUT"]
 Reason = Literal["Receiving", "Selling", "Workshop", "Garage"]
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "6"
 LOC_PREFIX = "LOC:"
 
 # Obfuscation companion secret — not public DRM, raises casual access bar
@@ -51,6 +52,9 @@ class Item:
     item_type: str
     min_stock: int
     row: int = 0  # compatibility alias for sys_sku hash / UI iid use
+    category_id: int | None = None
+    supplier_id: int | None = None
+    track_mode: str = "none"  # none | lot | serial
 
 
 @dataclass
@@ -151,6 +155,8 @@ class DashboardOverview:
     zero_count: int
     below_min_count: int
     near_min_count: int
+    receive_spend: float = 0.0
+    issued_cost: float = 0.0
 
 
 @dataclass
@@ -414,11 +420,15 @@ def _cell(row: tuple, idx: int):
     return row[idx]
 
 
-class WarehouseStore:
-    """AES-GCM encrypted SQLite warehouse."""
+from store_ext import StoreExtMixin, ensure_extended_schema  # noqa: E402
 
-    def __init__(self, path: Path | None = None):
+
+class WarehouseStore(StoreExtMixin):
+    """AES-GCM encrypted SQLite warehouse (or plain SQLite for LAN host mode)."""
+
+    def __init__(self, path: Path | None = None, *, plain: bool = False):
         self.path = Path(path) if path else default_db_path()
+        self.plain = plain
         self._conn: sqlite3.Connection | None = None
         self._temp_db: Path | None = None
 
@@ -430,6 +440,17 @@ class WarehouseStore:
         if self._conn is not None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.plain:
+            # LAN host mode — concurrent-safe-ish single writer via SQLite file
+            self._temp_db = None
+            self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._ensure_schema()
+            self._conn.commit()
+            return
+
         fd, temp_name = tempfile.mkstemp(prefix="cthulu_", suffix=".db", dir=str(data_dir()))
         os.close(fd)
         temp = Path(temp_name)
@@ -471,9 +492,17 @@ class WarehouseStore:
         self._temp_db = None
 
     def _persist(self) -> None:
-        if self._conn is None or self._temp_db is None:
+        if self._conn is None:
             return
         self._conn.commit()
+        if self.plain:
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            except sqlite3.Error:
+                pass
+            return
+        if self._temp_db is None:
+            return
         # Checkpoint so the file bytes are complete
         self._conn.execute("PRAGMA wal_checkpoint(FULL)")
         self._conn.commit()
@@ -563,6 +592,7 @@ class WarehouseStore:
             CREATE INDEX IF NOT EXISTS idx_inv_date ON invoices(invoice_date);
             """
         )
+        ensure_extended_schema(self._conn)
         self._set_meta("schema_version", SCHEMA_VERSION)
         self._conn.commit()
 
@@ -581,6 +611,10 @@ class WarehouseStore:
         ).fetchone()
         return str(row["value"]) if row else default
 
+    def set_meta(self, key: str, value: str) -> None:
+        self._set_meta(key, value)
+        self._persist()
+
     def item_count(self) -> int:
         assert self._conn is not None
         row = self._conn.execute("SELECT COUNT(*) AS c FROM items").fetchone()
@@ -591,6 +625,7 @@ class WarehouseStore:
 
     def _row_to_item(self, row: sqlite3.Row) -> Item:
         sys_sku = str(row["sys_sku"])
+        keys = row.keys()
         return Item(
             sys_sku=sys_sku,
             sku=str(row["sku"] or ""),
@@ -604,6 +639,17 @@ class WarehouseStore:
             item_type=str(row["item_type"] or ""),
             min_stock=int(row["min_stock"] or 0),
             row=abs(hash(sys_sku)) % (10**9),
+            category_id=(
+                int(row["category_id"])
+                if "category_id" in keys and row["category_id"] is not None
+                else None
+            ),
+            supplier_id=(
+                int(row["supplier_id"])
+                if "supplier_id" in keys and row["supplier_id"] is not None
+                else None
+            ),
+            track_mode=str(row["track_mode"] or "none") if "track_mode" in keys else "none",
         )
 
     def list_all(self) -> list[Item]:
@@ -731,6 +777,9 @@ class WarehouseStore:
         selling_price: float | str = 0,
         min_stock: int | str = 0,
         overwrite: bool = False,
+        category_id: int | None = None,
+        supplier_id: int | None = None,
+        track_mode: str = "none",
     ) -> Item:
         """Create (or optionally overwrite) a single warehouse SKU."""
         assert self._conn is not None
@@ -757,18 +806,24 @@ class WarehouseStore:
         min_qty = _as_int(min_stock, "min_stock")
         if min_qty < 0:
             raise InventoryError("Minimum stock cannot be negative.")
+        mode = str(track_mode or "none").strip().lower() or "none"
+        if mode not in ("none", "lot", "serial"):
+            raise InventoryError("track_mode must be none, lot, or serial.")
 
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self._conn.execute(
             "INSERT INTO items(sys_sku, sku, sku_alt, description, description_ar, "
-            "location, item_type, qty_on_hand, cost, selling_price, min_stock, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+            "location, item_type, qty_on_hand, cost, selling_price, min_stock, updated_at, "
+            "category_id, supplier_id, track_mode) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(sys_sku) DO UPDATE SET "
             "sku=excluded.sku, sku_alt=excluded.sku_alt, description=excluded.description, "
             "description_ar=excluded.description_ar, location=excluded.location, "
             "item_type=excluded.item_type, qty_on_hand=excluded.qty_on_hand, "
             "cost=excluded.cost, selling_price=excluded.selling_price, "
-            "min_stock=excluded.min_stock, updated_at=excluded.updated_at",
+            "min_stock=excluded.min_stock, updated_at=excluded.updated_at, "
+            "category_id=excluded.category_id, supplier_id=excluded.supplier_id, "
+            "track_mode=excluded.track_mode",
             (
                 sys_sku,
                 sku,
@@ -782,6 +837,9 @@ class WarehouseStore:
                 price,
                 min_qty,
                 now,
+                category_id,
+                supplier_id,
+                mode,
             ),
         )
         self._persist()
@@ -1329,6 +1387,131 @@ class WarehouseStore:
         wb.save(path)
         return path
 
+    def backup_vault(self, dest: Path) -> Path:
+        """Persist then copy the live vault into a timestamped zip at/under dest."""
+        if self._conn is None:
+            raise InventoryError("Warehouse is not open.")
+        dest = Path(dest)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        if dest.suffix.lower() == ".zip":
+            zip_path = dest
+            zip_path.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            dest.mkdir(parents=True, exist_ok=True)
+            zip_path = dest / f"vault-backup-{stamp}.zip"
+
+        # Record meta before the file copy so the backup includes the stamp.
+        self._set_meta("last_backup_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        self._set_meta("last_backup_path", str(zip_path))
+        self._persist()
+        if self.plain and self._conn is not None:
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(FULL)")
+                self._conn.commit()
+            except sqlite3.Error:
+                pass
+
+        members: list[tuple[Path, str]] = []
+        if not self.path.exists():
+            raise InventoryError(f"Vault file missing: {self.path}")
+        members.append((self.path, self.path.name))
+        if self.plain:
+            for suffix in ("-wal", "-shm"):
+                side = Path(str(self.path) + suffix)
+                if side.exists() and side.stat().st_size > 0:
+                    members.append((side, side.name))
+        else:
+            salt = _salt_path()
+            if salt.exists():
+                members.append((salt, salt.name))
+
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for src, arc in members:
+                zf.write(src, arcname=arc)
+        return zip_path
+
+    def restore_vault(self, src: Path) -> None:
+        """Close the store, replace vault files from a backup folder/zip, then reopen."""
+        src = Path(src)
+        if not src.exists():
+            raise InventoryError(f"Backup not found: {src}")
+
+        extract_dir: Path | None = None
+        try:
+            if src.is_file() and src.suffix.lower() == ".zip":
+                extract_dir = Path(tempfile.mkdtemp(prefix="cthulu_restore_"))
+                with zipfile.ZipFile(src, "r") as zf:
+                    zf.extractall(extract_dir)
+                root = extract_dir
+            elif src.is_dir():
+                root = src
+            else:
+                raise InventoryError("Backup must be a .zip file or a folder.")
+
+            vault_name = self.path.name
+            candidates = list(root.rglob(vault_name))
+            if not candidates:
+                # Fall back to any .enc / .db vault-looking file
+                candidates = [
+                    p
+                    for p in root.rglob("*")
+                    if p.is_file()
+                    and p.name
+                    in ("warehouse.db.enc", "warehouse-lan.db", vault_name)
+                ]
+            if not candidates:
+                raise InventoryError(
+                    f"No vault file named {vault_name!r} found in backup."
+                )
+            vault_src = candidates[0]
+
+            was_open = self._conn is not None
+            if was_open:
+                # Close without persisting over the files we are about to replace
+                if self._conn is not None:
+                    try:
+                        self._conn.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                self._conn = None
+                if self._temp_db is not None:
+                    try:
+                        self._temp_db.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                self._temp_db = None
+
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Remove live sidecars before overwrite
+            for suffix in ("-wal", "-shm"):
+                side = Path(str(self.path) + suffix)
+                try:
+                    side.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            shutil.copy2(vault_src, self.path)
+            if self.plain:
+                for suffix in ("-wal", "-shm"):
+                    side_name = vault_src.name + suffix
+                    side_src = vault_src.parent / side_name
+                    if side_src.exists():
+                        shutil.copy2(side_src, Path(str(self.path) + suffix))
+            else:
+                salt_dst = _salt_path()
+                salt_src = vault_src.parent / salt_dst.name
+                if not salt_src.exists():
+                    found = list(root.rglob(salt_dst.name))
+                    salt_src = found[0] if found else salt_src
+                if salt_src.exists():
+                    salt_dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(salt_src, salt_dst)
+
+            if was_open:
+                self.open()
+        finally:
+            if extract_dir is not None:
+                shutil.rmtree(extract_dir, ignore_errors=True)
+
     def dashboard_stats(self) -> DashboardStats:
         assert self._conn is not None
         items = self._conn.execute(
@@ -1377,6 +1560,8 @@ class WarehouseStore:
             where = "WHERE substr(timestamp, 1, 10) = ?"
             params = (day,)
 
+        money_where = "WHERE substr(m.timestamp, 1, 10) = ?" if where else ""
+
         totals = self._conn.execute(
             f"SELECT "
             f"COALESCE(SUM(CASE WHEN upper(direction)='IN' THEN qty ELSE 0 END),0) AS in_qty, "
@@ -1384,6 +1569,16 @@ class WarehouseStore:
             f"COALESCE(SUM(CASE WHEN upper(direction)='IN' THEN 1 ELSE 0 END),0) AS in_count, "
             f"COALESCE(SUM(CASE WHEN upper(direction)='OUT' THEN 1 ELSE 0 END),0) AS out_count "
             f"FROM movements {where}",
+            params,
+        ).fetchone()
+
+        money = self._conn.execute(
+            f"SELECT "
+            f"COALESCE(SUM(CASE WHEN upper(m.direction)='IN' "
+            f"THEN m.qty * COALESCE(i.cost, 0) ELSE 0 END),0) AS receive_spend, "
+            f"COALESCE(SUM(CASE WHEN upper(m.direction)='OUT' "
+            f"THEN m.qty * COALESCE(i.cost, 0) ELSE 0 END),0) AS issued_cost "
+            f"FROM movements m LEFT JOIN items i ON i.sys_sku = m.sys_sku {money_where}",
             params,
         ).fetchone()
 
@@ -1458,6 +1653,8 @@ class WarehouseStore:
             zero_count=zero_count,
             below_min_count=below_count,
             near_min_count=near_count,
+            receive_spend=float(money["receive_spend"] or 0),
+            issued_cost=float(money["issued_cost"] or 0),
         )
 
     def sync_master_from_workbook(self, path: Path) -> int:
@@ -1958,9 +2155,23 @@ class WarehouseStore:
 
     def clear_all(self) -> None:
         assert self._conn is not None
-        self._conn.execute("DELETE FROM movements")
-        self._conn.execute("DELETE FROM items")
-        self._conn.execute("DELETE FROM invoices")
+        for table in (
+            "serials",
+            "lots",
+            "adjustments",
+            "cycle_count_lines",
+            "cycle_counts",
+            "transfers",
+            "po_lines",
+            "purchase_orders",
+            "movements",
+            "items",
+            "invoices",
+        ):
+            try:
+                self._conn.execute(f"DELETE FROM {table}")
+            except sqlite3.Error:
+                pass
         self._conn.execute("DELETE FROM meta WHERE key='seed_imported_at'")
         self._persist()
 
@@ -2128,4 +2339,15 @@ def open_warehouse(seed_path: Path | None = None) -> WarehouseStore:
     if not imported and last_err:
         # leave empty DB; UI can prompt via Settings
         pass
+    return store
+
+
+def server_db_path() -> Path:
+    """Plain SQLite path for LAN host mode."""
+    return data_dir() / "warehouse-lan.db"
+
+
+def open_server_warehouse() -> WarehouseStore:
+    store = WarehouseStore(server_db_path(), plain=True)
+    store.open()
     return store

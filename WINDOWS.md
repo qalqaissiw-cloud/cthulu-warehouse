@@ -16,6 +16,7 @@ One codebase, two brands:
 3. Optional but recommended: install [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 4. Build Synergy: `python build.py --brand synergy` then `ISCC installer\Synergy.iss`
 5. Build Cthulu: `python build.py --brand cthulu` then `ISCC installer\CthuluOSS.iss`
+   (wizard art: `installer\wizard-cthulu.bmp` + `wizard-cthulu-small.bmp` — white Ubuntu Cthulu chrome)
 
 Or double-click **`Build Windows Package.bat`** (builds Synergy by default; pass `cthulu` as first arg for OSS).
 
@@ -40,6 +41,13 @@ powershell -ExecutionPolicy Bypass -File Install-Portable.ps1 -Brand cthulu
 ## Scanner
 
 Barcode scans match **Sys SKU**.
+
+## SKU labels
+
+Inventory **Add SKU** creates a full item (and auto-generates Sys SKU if left blank). After save, a **label preview** opens. Use **Label** on the stock list to reprint for a selected row.
+
+- The barcode is **Code128** encoding the **Sys SKU** (same value the scanner resolves).
+- From the preview: **Save PNG…**, **Save PDF…**, or **Print…** (opens the image in the system viewer/print dialog).
 
 ## Uninstall
 

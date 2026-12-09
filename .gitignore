@@ -1,11 +1,36 @@
 .venv/
+venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 build/
 dist/
 *.spec
-inventory.xlsx
-_test_*.xlsx
+!ScannerInventory.spec
+*.log
 pyarmor.bug.log
 pyarmor_runtime_*/
-*.log
+
+# Local / private data
+*.db
+*.db.enc
+inventory.xlsx
+For qais.xlsx
+_test_*.xlsx
+.env
+.env.*
+*.pem
+*.key
+
+# Website deploy cache + large binary downloads (shipped via GitHub Releases + Pages upload)
+website/.wrangler/
+website/downloads/*.exe
+website/downloads/*.tar.gz
+website/assets/_shots_raw/
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

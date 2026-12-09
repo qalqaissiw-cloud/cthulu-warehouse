@@ -1,56 +1,67 @@
-# Synergy Auto Warehouse Inv System
+# CTHULU Warehouse
 
-**Dual brand:** product builds default to Synergy (`python app.py` / `build.py --brand synergy`). Open-source **Cthulu** uses `--brand cthulu` — see [README.cthulu.md](README.cthulu.md) and [LICENSE](LICENSE).
+Open-source barcode warehouse inventory for the floor PC: **In / Out / Inventory / Audit / Reports / Trends / Invoices**, with an **AES-GCM encrypted** local SQLite vault.
 
-Warehouse barcode system: **In / Out / Inventory / Audit / Reports** with a dark sidebar shell and an **AES-GCM encrypted SQLite** vault that survives restarts.
+**Created by Qais Alqaissi** — an independent project (not a company product).
 
-Works on **Windows** and **Linux**.
+- Website: [https://cuthulu.site](https://cuthulu.site)
+- License: [MIT](LICENSE)
+- Security notes: [SECURITY.md](SECURITY.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
 
-## Open right away
+## Run from source
 
-### Windows
-Double-click **`Start Scanner Inventory.bat`**
-
-### Linux
 ```bash
-chmod +x "Start Scanner Inventory.sh"
-./Start\ Scanner\ Inventory.sh
+python3 -m pip install -r requirements.txt
+python3 app.py --brand cthulu
 ```
 
-The Start launcher will:
-1. Use a prebuilt encrypted binary in `dist/` if it exists
-2. Otherwise create a local `.venv`, install deps, and run the app
-
-**Linux note:** install Tk support once if needed:
-- Fedora: `sudo dnf install python3 python3-tkinter`
-- Ubuntu: `sudo apt install python3 python3-tk python3-venv`
-
-## Data (encrypted, persistent)
-
-- Database file: `~/.local/share/cthulu/warehouse.db.enc` (Linux) or `%LOCALAPPDATA%\Cthulu\warehouse.db.enc` (Windows)
-- Contents are AES-GCM encrypted; the key is machine-bound and only usable through Synergy
-- First launch imports seed workbook **`For qais.xlsx`** when found, or via Settings
-
-## Build a standalone encrypted app
+Linux helper:
 
 ```bash
-# Linux
-chmod +x build-encrypted.sh
+WAREHOUSE_BRAND=cthulu ./Start\ Scanner\ Inventory.sh
+```
+
+Windows: double-click `Start Scanner Inventory.bat` (or run the same `app.py` command).
+
+## Downloads
+
+Prebuilt installers are on [GitHub Releases](https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases) and [cuthulu.site](https://cuthulu.site/#get).
+
+Verify every file with SHA-256 sums published in the release and at [`website/downloads/SHA256SUMS.txt`](website/downloads/SHA256SUMS.txt).
+
+## Data (local vault)
+
+| Platform | Vault path |
+|----------|------------|
+| Windows | `%LOCALAPPDATA%\Cthulu\warehouse.db.enc` |
+| Linux | `~/.local/share/cthulu/warehouse.db.enc` |
+
+Invoice attachments live beside the vault under `attachments/`.
+
+**Upgrades:** installers replace the app binary only. They do not delete or wipe the vault file. Always keep a backup before major changes.
+
+## Build
+
+```bash
+# Linux helper
 ./build-encrypted.sh
+
+# Or
+python3 build.py --brand cthulu
 ```
+
+Windows package (Inno Setup):
 
 ```bat
-REM Windows — EXE only
-"Build Encrypted App.bat"
+python build.py --brand cthulu
+"Inno Setup 6\ISCC.exe" installer\CthuluOSS.iss
 ```
 
-```bat
-REM Windows — EXE + installer package
-"Build Windows Package.bat"
-```
+## Brand note
 
-Output: `dist/SynergyWarehouse` (or `.exe`).
+This public tree is the **Cthulu** MIT brand. A separate private product build can share the engine with different branding and data folder; that product is not required to use Cthulu.
 
-## Windows share package
+## Support
 
-See [WINDOWS.md](WINDOWS.md). Preferred share file: `SynergyWarehouse-Setup-*.exe`.
+Open a [GitHub Issue](https://github.com/qalqaissiw-cloud/cthulu-warehouse/issues) with OS, version, and steps to reproduce.

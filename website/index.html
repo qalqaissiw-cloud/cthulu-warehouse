@@ -1,0 +1,1506 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <script>document.documentElement.classList.add("js");</script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CTHULU: Open-source warehouse inventory</title>
+    <meta
+      name="description"
+      content="CTHULU is free, local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels. No subscription."
+    />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://cuthulu.site/" />
+    <link rel="alternate" hreflang="en" href="https://cuthulu.site/" />
+    <link rel="alternate" hreflang="ar" href="https://cuthulu.site/ar/" />
+    <link rel="alternate" hreflang="x-default" href="https://cuthulu.site/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="CTHULU" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="ar_SA" />
+    <meta property="og:url" content="https://cuthulu.site/" />
+    <meta property="og:title" content="CTHULU: Open-source warehouse inventory" />
+    <meta
+      property="og:description"
+      content="Free local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels. No subscription."
+    />
+    <meta property="og:image" content="https://cuthulu.site/assets/warehouse-hero.jpg" />
+    <meta property="og:image:alt" content="Warehouse aisle representing CTHULU local inventory control" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="CTHULU: Open-source warehouse inventory" />
+    <meta
+      name="twitter:description"
+      content="Free local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels."
+    />
+    <meta name="twitter:image" content="https://cuthulu.site/assets/warehouse-hero.jpg" />
+    <meta name="theme-color" content="#1f6f9f" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://cuthulu.site/#organization",
+            "name": "CTHULU",
+            "url": "https://cuthulu.site/",
+            "logo": "https://cuthulu.site/assets/cthulu-mark.png"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://cuthulu.site/#website",
+            "url": "https://cuthulu.site/",
+            "name": "CTHULU",
+            "inLanguage": ["en", "ar"],
+            "publisher": { "@id": "https://cuthulu.site/#organization" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://cuthulu.site/#app",
+            "name": "CTHULU Warehouse",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Windows, Linux",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "description": "Free, local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels.",
+            "inLanguage": "en",
+            "url": "https://cuthulu.site/",
+            "image": "https://cuthulu.site/assets/app-dashboard.jpg",
+            "author": { "@id": "https://cuthulu.site/#organization" }
+          }
+        ]
+      }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css?v=12" />
+    <style id="cthulu-critical">
+/* Cthulu marketing — cinematic full-bleed, monument-inspired */
+
+:root {
+  --bg: #ffffff;
+  --bg-deep: #ffffff;
+  --surface: #f4f6f8;
+  --ink: #12151a;
+  --muted: #5a6570;
+  --line: #e2e6ea;
+  --blue: #1f6f9f;
+  --blue-hover: #185a82;
+  --blue-glow: #2a84b8;
+  --ember: #c43c12;
+  --on-photo: #ffffff;
+  --on-photo-muted: rgba(255, 255, 255, 0.82);
+  --font-display: "Ubuntu", "Noto Sans Arabic", "Ubuntu Sans", system-ui, sans-serif;
+  --font-serif: "Ubuntu", "Noto Sans Arabic", "Ubuntu Sans", system-ui, sans-serif;
+  --font-body: "Ubuntu", "Noto Sans Arabic", "Ubuntu Sans", system-ui, sans-serif;
+  --pad: clamp(1.25rem, 4vw, 3.5rem);
+  --max: 72rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-deep);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-weight: 500;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Code", Menlo, monospace;
+  font-size: 0.92em;
+  color: var(--blue);
+}
+
+.skip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  background: var(--blue);
+  color: #fff;
+  z-index: 100;
+}
+
+.skip:focus,
+.skip:focus-visible {
+  position: fixed;
+  inset-inline-start: 0;
+  top: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+}
+
+/* —— Top nav —— */
+.top {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  width: 100%;
+  min-height: 3.75rem;
+  padding: 0 var(--pad);
+  background: #ffffff;
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgba(18, 21, 26, 0.04);
+}
+
+.top__brand {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.top__nav {
+  display: flex;
+  gap: 0.25rem 1.5rem;
+  align-items: center;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  margin-inline-start: auto;
+  font-size: 0.95rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  max-width: 100%;
+}
+
+.top__nav a {
+  color: var(--muted);
+  padding: 0.85rem 0;
+  transition: color 0.15s ease;
+}
+
+.top__nav a:hover {
+  color: var(--ink);
+}
+
+.top__cta {
+  color: #fff !important;
+  background: var(--blue);
+  padding: 0.5rem 1rem !important;
+  border-radius: 0.35rem;
+  font-weight: 700;
+}
+
+.top__cta:hover {
+  background: var(--blue-hover);
+  color: #fff !important;
+}
+
+.top__toggle {
+  display: none;
+  position: relative;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.top__toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.top__toggle-bars {
+  position: relative;
+  display: block;
+  width: 1.25rem;
+  height: 2px;
+  margin-inline: auto;
+  background: currentColor;
+  border-radius: 1px;
+  transition: background 0.15s ease;
+}
+
+.top__toggle-bars::before,
+.top__toggle-bars::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 1.25rem;
+  height: 2px;
+  background: currentColor;
+  border-radius: 1px;
+  transition: transform 0.2s ease;
+}
+
+.top__toggle-bars::before {
+  top: -6px;
+}
+
+.top__toggle-bars::after {
+  top: 6px;
+}
+
+.top.is-open .top__toggle-bars {
+  background: transparent;
+}
+
+.top.is-open .top__toggle-bars::before {
+  transform: translateY(6px) rotate(45deg);
+}
+
+.top.is-open .top__toggle-bars::after {
+  transform: translateY(-6px) rotate(-45deg);
+}
+
+/* —— Full-bleed panels —— */
+.panel {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  align-items: end;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.panel__media {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
+
+.panel__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  transform: scale(1.06);
+  will-change: transform;
+}
+
+.panel__shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(18, 21, 26, 0.35) 42%, rgba(18, 21, 26, 0.78) 100%),
+    linear-gradient(90deg, rgba(18, 21, 26, 0.45) 0%, transparent 58%);
+}
+
+.panel__shade--heavy {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(18, 21, 26, 0.5) 40%, rgba(18, 21, 26, 0.82) 100%),
+    linear-gradient(90deg, rgba(18, 21, 26, 0.5) 0%, transparent 60%);
+}
+
+/* Text on photo panels stays light for contrast */
+.panel .brand,
+.panel .display,
+.panel .lede,
+.panel .eyebrow,
+.panel .panel__meta,
+.panel .credit {
+  color: var(--on-photo);
+}
+
+.panel .lede,
+.panel .credit,
+.panel .panel__meta {
+  color: var(--on-photo-muted);
+}
+
+.panel .eyebrow {
+  color: #d7ecf8;
+}
+
+.panel .btn--ghost {
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
+}
+
+.panel .btn--ghost:hover {
+  border-color: #fff;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.panel .btn--solid {
+  background: #fff;
+  color: var(--ink);
+}
+
+.panel .btn--solid:hover {
+  background: #f0f3f6;
+  color: var(--ink);
+}
+
+.panel .code-block {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: var(--ink);
+}
+
+.panel__inner {
+  width: min(100%, var(--max));
+  margin: 0 auto;
+  padding: calc(var(--pad) + 4.25rem) var(--pad) var(--pad);
+}
+
+.panel__inner.narrow {
+  max-width: 42rem;
+  /* Keep copy in the left column for both EN and AR so the photo isn’t a dead zone */
+  margin-left: var(--pad);
+  margin-right: auto;
+}
+
+.panel__inner.narrow--story {
+  max-width: 46rem;
+}
+
+.lede.lede--story {
+  max-width: 42rem;
+  line-height: 1.65;
+}
+
+.panel__meta {
+  position: absolute;
+  inset-inline-end: var(--pad);
+  bottom: var(--pad);
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.panel--close {
+  align-items: center;
+}
+
+.hero--end {
+  margin-inline: auto;
+  text-align: center;
+}
+
+.hero--end .brand {
+  justify-content: center;
+}
+
+.hero--end .cta-row {
+  justify-content: center;
+}
+
+/* —— Type —— */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 1.25rem;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(1.75rem, 4vw, 2.75rem);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.display {
+  margin: 0 0 1rem;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(2.4rem, 7.5vw, 5.5rem);
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.display--md {
+  font-size: clamp(2.1rem, 5.5vw, 4rem);
+}
+
+.lede {
+  margin: 0;
+  max-width: 36rem;
+  font-family: var(--font-body);
+  font-size: clamp(1.05rem, 2vw, 1.25rem);
+  font-weight: 400;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.eyebrow {
+  margin: 0 0 0.85rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.85rem 1.35rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+}
+
+.btn--solid {
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.btn--solid:hover {
+  background: var(--blue-hover);
+}
+
+.btn--ghost {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.btn--ghost:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+/* —— Steps —— */
+.steps {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 0;
+  background: var(--bg);
+  border-block: 1px solid var(--line);
+}
+
+.steps__list {
+  list-style: none;
+  margin: 0;
+  padding: clamp(2.5rem, 5vw, 4.5rem) var(--pad);
+  display: grid;
+  gap: 1.75rem;
+}
+
+.steps__n {
+  display: block;
+  font-size: 0.75rem;
+  letter-spacing: 0.14em;
+  color: var(--blue);
+  margin-bottom: 0.35rem;
+}
+
+.steps__item h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1.35rem;
+  letter-spacing: -0.02em;
+}
+
+.steps__item p {
+  margin: 0;
+  color: var(--muted);
+  max-width: 28rem;
+}
+
+.steps__visual {
+  min-height: 28rem;
+  overflow: hidden;
+}
+
+.steps__visual img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  min-height: 28rem;
+  filter: saturate(0.85) contrast(1.05);
+}
+
+/* —— Product screenshots —— */
+.product {
+  background: var(--surface);
+  border-block: 1px solid var(--line);
+  padding: clamp(3rem, 7vw, 5.5rem) 0 clamp(4rem, 8vw, 6rem);
+}
+
+.product__intro {
+  width: min(100%, var(--max));
+  margin: 0 auto;
+  padding: 0 var(--pad);
+  margin-bottom: clamp(2rem, 4vw, 3rem);
+}
+
+.product__intro .lede {
+  color: var(--muted);
+  max-width: 36rem;
+}
+
+.product__shot {
+  margin: 0;
+  width: 100%;
+}
+
+.product__shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-block: 1px solid var(--line);
+  filter: saturate(0.98) contrast(1.02);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), filter 0.4s ease;
+}
+
+.product__shot--hero {
+  width: min(100%, calc(var(--max) + 4rem));
+  margin: 0 auto;
+  padding: 0 var(--pad);
+}
+
+.product__shot--hero img {
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+  box-shadow: 0 24px 60px -28px rgba(18, 21, 26, 0.35);
+}
+
+.product__shot figcaption {
+  width: min(100%, var(--max));
+  margin: 0.85rem auto 0;
+  padding: 0 var(--pad);
+  font-size: 0.9rem;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.product__pair {
+  width: min(100%, var(--max));
+  margin: clamp(2.5rem, 5vw, 3.5rem) auto 0;
+  padding: 0 var(--pad);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(1rem, 2.5vw, 1.75rem);
+}
+
+.product__pair .product__shot img {
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+  box-shadow: 0 18px 48px -24px rgba(18, 21, 26, 0.3);
+}
+
+.product__pair .product__shot figcaption {
+  width: 100%;
+  padding: 0;
+  margin-top: 0.75rem;
+}
+
+.product__shot.is-in img:hover {
+  transform: translateY(-3px);
+  filter: saturate(1) contrast(1.04);
+}
+
+/* —— Outcomes / caps —— */
+.outcomes,
+.caps,
+.versus {
+  background: var(--bg-deep);
+  padding: clamp(3rem, 7vw, 5.5rem) var(--pad);
+}
+
+.outcomes__list,
+.caps__list {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  width: min(100%, var(--max));
+  display: grid;
+  gap: 1.5rem;
+}
+
+.outcomes__list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.outcomes__list h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1.35rem;
+  letter-spacing: -0.02em;
+}
+
+.outcomes__list p {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 1.05rem;
+  line-height: 1.55;
+}
+
+.caps__list {
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+.caps__list li {
+  padding: 1.15rem 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 1.05rem;
+}
+
+.caps__list strong {
+  color: var(--ink);
+  font-weight: 700;
+  margin-inline-end: 0.35rem;
+}
+
+/* —— Versus —— */
+.versus__grid {
+  width: min(100%, var(--max));
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(1.5rem, 4vw, 3rem);
+}
+
+.versus__col h3 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+  letter-spacing: -0.02em;
+}
+
+.versus__col ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.versus__col li {
+  padding-inline-start: 1.1rem;
+  position: relative;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+
+.versus__col li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.65em;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.versus__col--us h3 {
+  color: var(--blue);
+}
+
+.versus__col--us li::before {
+  background: var(--blue);
+}
+
+.versus__col--us li {
+  color: var(--ink);
+}
+
+/* —— Close extras —— */
+.credit {
+  margin: 2rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+}
+
+.code-block {
+  margin: 1.25rem auto 0;
+  max-width: 34rem;
+  text-align: left;
+  padding: 1rem 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+  overflow-x: auto;
+  color: var(--ink);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.code-block code {
+  color: inherit;
+}
+
+/* —— Footer —— */
+.foot {
+  background: #ffffff;
+  border-top: 1px solid var(--line);
+  padding: 2.5rem var(--pad) 3rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.foot__inner {
+  width: min(100%, var(--max));
+  margin: 0 auto;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.foot strong {
+  color: var(--ink);
+}
+
+.foot__photos {
+  opacity: 0.75;
+}
+
+/* —— Motion —— */
+.kenburns {
+  animation: kenburns 28s ease-in-out infinite alternate;
+}
+
+@keyframes kenburns {
+  from {
+    transform: scale(1.05) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.14) translate3d(-1.5%, -1%, 0);
+  }
+}
+
+.reveal {
+  opacity: 0;
+  transform: translate3d(0, 28px, 0);
+  transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1), transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal.is-in {
+  opacity: 1;
+  transform: none;
+}
+
+.panel.is-active .panel__img {
+  transition: transform 1.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* —— Responsive —— */
+@media (max-width: 900px) {
+  .steps {
+    grid-template-columns: 1fr;
+  }
+
+  .steps__visual {
+    min-height: 16rem;
+    order: -1;
+  }
+
+  .steps__visual img {
+    min-height: 16rem;
+  }
+
+  .outcomes__list,
+  .versus__grid,
+  .product__pair {
+    grid-template-columns: 1fr;
+  }
+
+  .panel__inner.narrow {
+    margin-inline: auto;
+  }
+
+  [dir="rtl"] .panel__inner.narrow {
+    margin-inline: auto;
+    text-align: start;
+  }
+
+  .top {
+    flex-wrap: nowrap;
+    min-height: 3.5rem;
+    padding-top: 0;
+    padding-bottom: 0;
+    gap: 0.75rem;
+  }
+
+  .top__toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .top__nav {
+    position: fixed;
+    inset: 3.5rem 0 auto;
+    z-index: 49;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0.5rem var(--pad) 1rem;
+    background: #ffffff;
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 12px 28px rgba(18, 21, 26, 0.08);
+    transform: translateY(-0.5rem);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+  }
+
+  .top.is-open .top__nav {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .top__nav a {
+    padding: 0.9rem 0;
+    font-size: 1.05rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .top__nav a:last-child {
+    border-bottom: 0;
+  }
+
+  .top__cta {
+    margin-top: 0.35rem;
+    text-align: center;
+    border-bottom: 0 !important;
+  }
+
+  .top__lang {
+    margin-inline-start: 0;
+    padding-top: 0.75rem !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .kenburns {
+    animation: none;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
+
+/* Ensure content visible if JS fails or assets race */
+.reveal { opacity: 1; transform: none; }
+html.js .reveal { opacity: 0; transform: translate3d(0, 1.1rem, 0); }
+html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
+@media (prefers-reduced-motion: reduce) {
+  html.js .reveal { opacity: 1; transform: none; }
+}
+
+.top__lang {
+  margin-inline-start: 0.35rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[dir="rtl"] {
+  font-family: "Noto Sans Arabic", "Ubuntu", system-ui, sans-serif;
+}
+
+[dir="rtl"] .panel,
+[dir="rtl"] .panel__media,
+[dir="rtl"] main {
+  width: 100%;
+  max-width: 100%;
+}
+
+[dir="rtl"] .top {
+  flex-wrap: nowrap;
+  width: 100%;
+  max-width: 100%;
+}
+
+[dir="rtl"] .top__nav {
+  font-family: "Noto Sans Arabic", "Ubuntu", system-ui, sans-serif;
+  flex-wrap: nowrap;
+  margin-inline-start: auto;
+}
+
+[dir="rtl"] .top__nav a {
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+[dir="rtl"] .panel__inner,
+[dir="rtl"] .product__intro,
+[dir="rtl"] .foot__inner,
+[dir="rtl"] .steps__item,
+[dir="rtl"] .caps__list,
+[dir="rtl"] .versus__col,
+[dir="rtl"] .outcomes__list,
+[dir="rtl"] .figcaption,
+[dir="rtl"] .product__shot figcaption {
+  text-align: right;
+}
+
+[dir="rtl"] .brand,
+[dir="rtl"] .top__brand {
+  letter-spacing: 0.12em;
+}
+
+/* Arabic display type needs room — Latin tracking/leading crush glyphs */
+[dir="rtl"] .display {
+  letter-spacing: 0;
+  line-height: 1.28;
+  font-weight: 700;
+}
+
+[dir="rtl"] .lede {
+  line-height: 1.75;
+  max-width: 38rem;
+}
+
+[dir="rtl"] .eyebrow,
+[dir="rtl"] .panel__meta,
+[dir="rtl"] .credit {
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+[dir="rtl"] .btn {
+  letter-spacing: 0;
+  text-transform: none;
+  font-family: "Noto Sans Arabic", "Ubuntu", system-ui, sans-serif;
+}
+
+/* Stronger shade on the left (where AR copy sits) for contrast */
+[dir="rtl"] .panel__shade {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(18, 21, 26, 0.4) 42%, rgba(18, 21, 26, 0.84) 100%),
+    linear-gradient(90deg, rgba(18, 21, 26, 0.62) 0%, transparent 62%);
+}
+
+[dir="rtl"] .panel__shade--heavy {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(18, 21, 26, 0.55) 40%, rgba(18, 21, 26, 0.88) 100%),
+    linear-gradient(90deg, rgba(18, 21, 26, 0.68) 0%, transparent 64%);
+}
+
+[dir="rtl"] .hero .display,
+[dir="rtl"] .hero .lede,
+[dir="rtl"] .hero .brand {
+  text-shadow: 0 1px 18px rgba(0, 0, 0, 0.45);
+}
+
+[dir="rtl"] .panel__inner.hero {
+  padding-bottom: calc(var(--pad) + 2.5rem);
+}
+
+/* Same left column as EN — RTL text, full-bleed photo behind */
+[dir="rtl"] .panel__inner.narrow {
+  margin-left: var(--pad);
+  margin-right: auto;
+  text-align: right;
+}
+
+[dir="rtl"] .cta-row {
+  justify-content: flex-end;
+  flex-direction: row;
+}
+
+[dir="rtl"] .panel__meta {
+  left: var(--pad);
+  right: auto;
+  inset-inline-end: auto;
+}
+
+
+/* —— Trust / doc pages —— */
+.page {
+  padding: calc(var(--pad) + 4.5rem) var(--pad) 4rem;
+  width: min(100%, 46rem);
+  margin: 0 auto;
+}
+
+.page h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(1.75rem, 4vw, 2.5rem);
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.page h2 {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.25rem;
+}
+
+.page p,
+.page li {
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.page a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.page ul {
+  padding-inline-start: 1.25rem;
+}
+
+.foot__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.25rem;
+  margin: 0.35rem 0 0;
+}
+
+.foot__links a {
+  color: var(--muted);
+}
+
+.foot__links a:hover {
+  color: var(--ink);
+}
+
+.foot__note {
+  margin: 0.75rem 0 0;
+  max-width: 40rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.verify {
+  margin-top: 1.5rem;
+  text-align: start;
+  max-width: 36rem;
+  margin-inline: auto;
+  padding: 1rem 1.15rem;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+  border-radius: 0.35rem;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.verify code {
+  font-size: 0.78rem;
+  word-break: break-all;
+  color: var(--ink);
+}
+
+.panel .verify,
+.panel .verify a {
+  color: var(--ink);
+}
+
+.panel .verify a {
+  text-decoration: underline;
+}
+
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#how">Skip to content</a>
+
+    <header class="top">
+      <a class="top__brand" href="#top" aria-label="CTHULU home">
+        <span>CTHULU</span>
+      </a>
+      <button
+        class="top__toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="site-nav"
+        aria-label="Open menu"
+      >
+        <span class="top__toggle-bars" aria-hidden="true"></span>
+      </button>
+      <nav class="top__nav" id="site-nav" aria-label="Primary">
+        <a href="#how">How it works</a>
+        <a href="#product">Product</a>
+        <a href="#versus">vs paid</a>
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse" rel="noopener">Source</a>
+        <a class="top__cta" href="#get">Get the app</a>
+        <a class="top__lang" href="/ar/" lang="ar" hreflang="ar">العربية</a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <!-- 1. Hero -->
+      <section class="panel panel--hero" data-panel>
+        <div class="panel__media" aria-hidden="true">
+          <img
+            class="panel__img kenburns"
+            src="/assets/warehouse-hero.jpg?v=5"
+            alt=""
+            width="2400"
+            height="1600"
+            fetchpriority="high"
+          />
+          <div class="panel__shade"></div>
+        </div>
+        <div class="panel__inner hero">
+          <p class="brand reveal" data-reveal>
+            <span>CTHULU</span>
+          </p>
+          <h1 class="display reveal" data-reveal>
+            Warehouse control<br />
+            without the subscription.
+          </h1>
+          <p class="lede reveal" data-reveal>
+            MIT open-source barcode inventory that lives on your PC. Scan in, scan out,
+            keep a local AES-GCM vault. No subscription.
+          </p>
+          <div class="cta-row reveal" data-reveal>
+            <a class="btn btn--solid" href="#get">Get the app</a>
+            <a class="btn btn--ghost" href="#how">See how it works</a>
+          </div>
+        </div>
+        <p class="panel__meta">Local · Encrypted · MIT</p>
+      </section>
+
+      <!-- 2. How it works -->
+      <section class="panel panel--photo" id="how" data-panel>
+        <div class="panel__media" aria-hidden="true">
+          <img class="panel__img" src="/assets/warehouse-aisle.jpg?v=5" alt="" width="2000" height="1333" loading="lazy" />
+          <div class="panel__shade panel__shade--heavy"></div>
+        </div>
+        <div class="panel__inner narrow">
+          <p class="eyebrow reveal" data-reveal>How it works</p>
+          <h2 class="display display--md reveal" data-reveal>
+            Scan the floor.<br />
+            The vault keeps score.
+          </h2>
+          <p class="lede reveal" data-reveal>
+            Point a wedge scanner at a custom SKU label. CTHULU resolves the item, asks In or Out,
+            and writes the movement to a local AES-GCM SQLite vault (see <a href="/docs/" style="color:inherit;text-decoration:underline">docs</a>) with no cloud round-trip.
+          </p>
+        </div>
+      </section>
+
+      <section class="steps" aria-label="Workflow">
+        <ol class="steps__list">
+          <li class="steps__item reveal" data-reveal>
+            <span class="steps__n">01</span>
+            <h3>Scan custom SKUs</h3>
+            <p>Barcode or keyboard entry. Shelf codes with <code>LOC:</code> open a bin.</p>
+          </li>
+          <li class="steps__item reveal" data-reveal>
+            <span class="steps__n">02</span>
+            <h3>In / Out with reason</h3>
+            <p>Receive stock or issue Selling, Workshop, Garage, with qty and invoice when you need them.</p>
+          </li>
+          <li class="steps__item reveal" data-reveal>
+            <span class="steps__n">03</span>
+            <h3>Stock, audit, trends</h3>
+            <p>Live list, movement history, daily reports, and forecast when you have enough history.</p>
+          </li>
+          <li class="steps__item reveal" data-reveal>
+            <span class="steps__n">04</span>
+            <h3>Print a label</h3>
+            <p>Create a SKU, then preview a Code128 label that scans straight back into the app.</p>
+          </li>
+        </ol>
+        <div class="steps__visual reveal" data-reveal aria-hidden="true">
+          <img src="/assets/warehouse-scan.jpg?v=5" alt="" width="2000" height="1333" loading="lazy" />
+        </div>
+      </section>
+
+      <!-- Product screenshots -->
+      <section class="product" id="product" aria-label="Application screenshots">
+        <div class="product__intro">
+          <p class="eyebrow reveal" data-reveal>The application</p>
+          <h2 class="display display--md reveal" data-reveal>
+            Built for the scan desk.
+          </h2>
+          <p class="lede reveal" data-reveal>
+            Dashboard KPIs, a bilingual stock list, and printable Code128 labels —
+            the same white Ubuntu UI you install on the floor PC.
+          </p>
+        </div>
+
+        <figure class="product__shot product__shot--hero reveal" data-reveal>
+          <img
+            src="/assets/app-dashboard.jpg?v=5"
+            alt="CTHULU dashboard with inventory KPIs, scan bar, and weekly movement overview"
+            width="1400"
+            height="900"
+            loading="lazy"
+          />
+          <figcaption>Dashboard: stock value, receive/issue $, alerts, and movement outlook</figcaption>
+        </figure>
+
+        <div class="product__pair">
+          <figure class="product__shot reveal" data-reveal>
+            <img
+              src="/assets/app-inventory.jpg?v=5"
+              alt="CTHULU inventory stock list with search, alerts, and item detail panel"
+              width="1400"
+              height="900"
+              loading="lazy"
+            />
+            <figcaption>Inventory: search, min alerts, and item history</figcaption>
+          </figure>
+          <figure class="product__shot reveal" data-reveal>
+            <img
+              src="/assets/app-label.jpg?v=5"
+              alt="CTHULU SKU label preview with Code128 barcode ready to print"
+              width="1400"
+              height="900"
+              loading="lazy"
+            />
+            <figcaption>Labels: preview, save PNG, or print Code128</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- 3. Why it exists -->
+      <section class="panel panel--photo" id="helps" data-panel>
+        <div class="panel__media" aria-hidden="true">
+          <img class="panel__img" src="/assets/warehouse-shelves.jpg?v=5" alt="" width="2000" height="2500" loading="lazy" />
+          <div class="panel__shade panel__shade--heavy"></div>
+        </div>
+        <div class="panel__inner narrow narrow--story">
+          <p class="eyebrow reveal" data-reveal>Why CTHULU</p>
+          <h2 class="display display--md reveal" data-reveal>
+            Built for shops<br />
+            that don’t need an ERP.
+          </h2>
+          <p class="lede lede--story reveal" data-reveal>
+            Small warehouses get pushed into the same heavy systems the big companies use:
+            months of configuration, training, consultants, and a full IT stack just to count
+            stock. Put that vault on the public internet and you inherit cloud risk for data that
+            never needed to leave the building. CTHULU exists because a floor PC and a simple LAN
+            are enough. Install it, scan In and Out, optionally host for the other PCs. No
+            enterprise project, no dedicated IT team.
+          </p>
+        </div>
+      </section>
+
+      <section class="outcomes">
+        <ul class="outcomes__list">
+          <li class="reveal" data-reveal>
+            <h3>No ERP project</h3>
+            <p>Scan the aisle the same day, not after a rollout, a training week, and a consultant.</p>
+          </li>
+          <li class="reveal" data-reveal>
+            <h3>Local by design</h3>
+            <p>Encrypted vault on the machine, optional LAN host, not a SaaS tenant holding your stock.</p>
+          </li>
+          <li class="reveal" data-reveal>
+            <h3>No IT team required</h3>
+            <p>One PC runs the warehouse; other floor and office PCs join the host when you need them.</p>
+          </li>
+          <li class="reveal" data-reveal>
+            <h3>Simple on purpose</h3>
+            <p>Barcode In/Out, alerts, and history, without the menus and roles of a full ERP suite.</p>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 4. vs paid -->
+      <section class="panel panel--photo" id="versus" data-panel>
+        <div class="panel__media" aria-hidden="true">
+          <img class="panel__img" src="/assets/warehouse-dock.jpg?v=5" alt="" width="2000" height="1331" loading="lazy" />
+          <div class="panel__shade panel__shade--heavy"></div>
+        </div>
+        <div class="panel__inner narrow">
+          <p class="eyebrow reveal" data-reveal>Against paid cloud tools</p>
+          <h2 class="display display--md reveal" data-reveal>
+            Same job.<br />
+            No monthly meter.
+          </h2>
+          <p class="lede reveal" data-reveal>
+            Paid tools bill per seat, bury the floor in configuration, and park your stock in their
+            cloud. CTHULU is MIT open source. Run it offline or on your LAN, keep the vault on your
+            PC, and skip the IT project.
+          </p>
+        </div>
+      </section>
+
+      <section class="versus">
+        <div class="versus__grid">
+          <article class="versus__col versus__col--them reveal" data-reveal>
+            <h3>Common paid-tool patterns</h3>
+            <ul>
+              <li>Subscription or per-user fees</li>
+              <li>Cloud login required for daily work</li>
+              <li>Data hosted off your floor</li>
+              <li>Heavy setup for a barcode aisle</li>
+              <li>Upgrades that may touch local data stores</li>
+            </ul>
+          </article>
+          <article class="versus__col versus__col--us reveal" data-reveal>
+            <h3>CTHULU</h3>
+            <ul>
+              <li>MIT license — no subscription to run</li>
+              <li>Works offline on Windows and Linux</li>
+              <li>AES-GCM vault stays on the machine</li>
+              <li>Built for scanner wedge workflows</li>
+              <li>Setup replaces the app binary, not the vault file</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- 5. Capabilities -->
+      <section class="panel panel--photo" id="capabilities" data-panel>
+        <div class="panel__media" aria-hidden="true">
+          <img class="panel__img" src="/assets/warehouse-boxes.jpg?v=5" alt="" width="2000" height="1333" loading="lazy" />
+          <div class="panel__shade panel__shade--heavy"></div>
+        </div>
+        <div class="panel__inner narrow">
+          <p class="eyebrow reveal" data-reveal>Inside the app</p>
+          <h2 class="display display--md reveal" data-reveal>
+            Everything the floor needs.
+          </h2>
+        </div>
+      </section>
+
+      <section class="caps">
+        <ul class="caps__list">
+          <li class="reveal" data-reveal><strong>Inventory</strong>: search, filter by shelf, add SKUs, export workbooks</li>
+          <li class="reveal" data-reveal><strong>In / Out</strong>: reasons, quantities, invoice numbers on receives</li>
+          <li class="reveal" data-reveal><strong>Phone scan</strong>: on the same LAN, open /m in a phone browser to type or paste labels for In/Out without a dedicated scanner</li>
+          <li class="reveal" data-reveal><strong>Audit &amp; reports</strong>: full movement log and daily summaries</li>
+          <li class="reveal" data-reveal><strong>Trends</strong>: monthly OUT forecast when history is ready</li>
+          <li class="reveal" data-reveal><strong>Invoices</strong>: attach PDFs/images, link receives</li>
+          <li class="reveal" data-reveal><strong>Labels</strong>: Code128 of Sys SKU, save PNG/PDF or print</li>
+        </ul>
+      </section>
+
+      <!-- 6. Close CTA -->
+      <section class="panel panel--close" id="get" data-panel>
+        <div class="panel__media" aria-hidden="true">
+          <img class="panel__img" src="/assets/warehouse-floor.jpg?v=5" alt="" width="2000" height="2667" loading="lazy" />
+          <div class="panel__shade panel__shade--heavy"></div>
+        </div>
+        <div class="panel__inner narrow hero hero--end">
+          <p class="brand reveal" data-reveal>
+            <span>CTHULU</span>
+          </p>
+          <h2 class="display display--md reveal" data-reveal>
+            Ready for the aisle?
+          </h2>
+          <p class="lede reveal" data-reveal>
+            Download v1.5.0 for your floor PC. Verify SHA-256 below. The vault file stays on the machine;
+            setup replaces the app only.
+          </p>
+          <div class="cta-row reveal" data-reveal>
+            <a
+              class="btn btn--solid"
+              href="/downloads/Cthulu-Setup-1.5.0.exe"
+              download
+              >Download for Windows</a
+            >
+            <a
+              class="btn btn--ghost"
+              href="/downloads/Cthulu-linux-x86_64.tar.gz"
+              download
+              >Download for Linux</a
+            >
+          </div>
+          <div class="verify reveal" data-reveal>
+            <p><strong>Verify downloads</strong> · <a href="/downloads/SHA256SUMS.txt">SHA256SUMS.txt</a> · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">GitHub Release</a> · <a href="/changelog/">Changelog</a></p>
+            <p>Windows EXE SHA-256:<br /><code>5f742ab1f0f0d7b88e639956803aff673a21cbfa347350fcab1195884cf014c0</code></p>
+            <p>Linux tarball SHA-256:<br /><code>19b2df403e1937f7138c63ed5c75e2a114f6c9f48591dd8dfd09905479359580</code></p>
+            <p>Unsigned independent publisher builds may trigger SmartScreen — expected until code signing.</p>
+          </div>
+          <p class="credit reveal" data-reveal>Created by Qais Alqaissi · Independent project, not a company product · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse" rel="noopener" style="color:inherit;text-decoration:underline">View source</a></p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="foot__inner">
+        <p><strong>CTHULU</strong> Warehouse, <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/LICENSE">MIT License</a></p>
+        <p class="foot__links">
+          <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse">Source</a>
+          <a href="/docs/">Docs</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="/changelog/">Changelog</a>
+          <a href="/support/">Support</a>
+        </p>
+        <p class="foot__note">Independent project by Qais Alqaissi. Encryption and “local vault” details are described in <a href="/docs/">Docs</a> / <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY.md</a> — not an independent audit.</p>
+      </div>
+    </footer>
+
+    <script src="/main.js?v=12" defer></script>
+  </body>
+</html>

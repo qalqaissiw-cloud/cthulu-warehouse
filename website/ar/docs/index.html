@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>توثيق CTHULU</title>
+    <meta name="description" content="توثيق نظام مخزون CTHULU: التشغيل من المصدر وملاحظات الأمان والتنزيلات." />
+    <link rel="canonical" href="https://cuthulu.site/ar/docs/" />
+    <meta name="robots" content="index, follow" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css?v=12" />
+  </head>
+  <body>
+    <a class="skip" href="#content">تخطّى إلى المحتوى</a>
+    <header class="top">
+      <a class="top__brand" href="/ar/" aria-label="CTHULU">CTHULU</a>
+      <button class="top__toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="فتح القائمة">
+        <span class="top__toggle-bars" aria-hidden="true"></span>
+      </button>
+      <nav class="top__nav" id="site-nav" aria-label="القائمة">
+        <a href="/ar/#get">حمّل التطبيق</a>
+        <a href="/docs/">التوثيق</a>
+        <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse" rel="noopener">المصدر</a>
+        <a class="top__lang" href="/docs/" lang="en" hreflang="en">English</a>
+      </nav>
+    </header>
+    <main id="content" class="page">
+      <h1>التوثيق</h1>
+      <p>CTHULU مفتوح المصدر برخصة MIT. اقرأ الشيفرة، شغّله محلياً، وتحقق من التنزيلات.</p>
+      <h2>ابدأ من هنا</h2>
+      <ul>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse#readme">README — التشغيل من المصدر</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY — ملاحظات تشفير الخزنة</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/CHANGELOG.md">CHANGELOG</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/LICENSE">رخصة MIT</a></li>
+        <li><a href="/downloads/SHA256SUMS.txt">مجاميع SHA-256 (الإصدار 1.5.0)</a></li>
+        <li><a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/releases">إصدارات GitHub</a></li>
+      </ul>
+      <h2>الادعاءات باختصار</h2>
+      <ul>
+        <li><strong>بدون اشتراك:</strong> مجاني للتشغيل وفق رخصة MIT.</li>
+        <li><strong>خزنة محلية:</strong> SQLite مشفّر بـ AES-GCM على الجهاز — راجع SECURITY. هذا ليس تدقيقاً أمنياً مستقلاً.</li>
+        <li><strong>الترقيات:</strong> المثبّت يستبدل ملف التطبيق ولا يحذف ملف الخزنة. احتفظ بنسخ احتياطية.</li>
+      </ul>
+    </main>
+    <footer class="foot">
+      <div class="foot__inner">
+        <p><strong>CTHULU</strong> للمخازن، رخصة MIT</p>
+        <p class="foot__links">
+          <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse">GitHub</a>
+          <a href="/docs/">التوثيق</a>
+          <a href="/privacy/">الخصوصية</a>
+          <a href="/changelog/">السجل</a>
+          <a href="/support/">الدعم</a>
+        </p>
+        <p class="foot__note">مشروع مستقل من إعداد قيس القيسي — ليس منتج شركة.</p>
+      </div>
+    </footer>
+    <script src="/main.js?v=12" defer></script>
+  </body>
+</html>

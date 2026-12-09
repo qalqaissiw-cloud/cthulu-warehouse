@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1f6f9f" />
+    <title>CTHULU Scan</title>
+    <link rel="stylesheet" href="/m/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <section id="view-login" class="view">
+        <header class="top">
+          <p class="brand">CTHULU</p>
+          <h1>Phone scan</h1>
+          <p class="muted">Same LAN as the warehouse host. In and Out only.</p>
+        </header>
+        <form id="login-form" class="card" autocomplete="on">
+          <label>
+            Username
+            <input id="login-user" name="username" type="text" autocomplete="username" required />
+          </label>
+          <label>
+            Password
+            <input
+              id="login-pass"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+          </label>
+          <p id="login-error" class="flash flash--err" hidden></p>
+          <button type="submit" class="btn btn--primary">Sign in</button>
+        </form>
+      </section>
+
+      <section id="view-scan" class="view" hidden>
+        <header class="top top--row">
+          <div>
+            <p class="brand">CTHULU</p>
+            <p id="who" class="muted"></p>
+          </div>
+          <button type="button" id="btn-logout" class="btn btn--ghost">Log out</button>
+        </header>
+
+        <div class="mode" role="group" aria-label="Direction">
+          <button type="button" class="mode__btn is-active" data-mode="IN">In</button>
+          <button type="button" class="mode__btn" data-mode="OUT">Out</button>
+        </div>
+
+        <form id="scan-form" class="card">
+          <label>
+            Barcode / Sys SKU
+            <input
+              id="code"
+              name="code"
+              type="text"
+              inputmode="text"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="Scan or type code"
+              required
+            />
+          </label>
+          <button type="submit" class="btn btn--primary">Look up</button>
+        </form>
+
+        <div id="item-card" class="card item" hidden>
+          <p id="item-sku" class="item__sku"></p>
+          <h2 id="item-desc"></h2>
+          <p id="item-meta" class="muted"></p>
+
+          <label>
+            Qty
+            <div class="qty">
+              <button type="button" id="qty-minus" class="btn btn--ghost" aria-label="Decrease">−</button>
+              <input id="qty" type="number" min="1" step="1" value="1" />
+              <button type="button" id="qty-plus" class="btn btn--ghost" aria-label="Increase">+</button>
+            </div>
+          </label>
+
+          <div id="out-reasons" hidden>
+            <p class="label">Reason</p>
+            <div class="reasons">
+              <button type="button" class="reason is-active" data-reason="Selling">Selling</button>
+              <button type="button" class="reason" data-reason="Workshop">Workshop</button>
+              <button type="button" class="reason" data-reason="Garage">Garage</button>
+            </div>
+          </div>
+
+          <label id="in-invoice-wrap" hidden>
+            Invoice # (optional)
+            <input id="invoice" type="text" autocomplete="off" />
+          </label>
+
+          <button type="button" id="btn-submit" class="btn btn--primary">Confirm move</button>
+          <button type="button" id="btn-clear" class="btn btn--ghost">Clear</button>
+        </div>
+
+        <p id="scan-flash" class="flash" hidden></p>
+      </section>
+    </div>
+    <script src="/m/app.js" defer></script>
+  </body>
+</html>
