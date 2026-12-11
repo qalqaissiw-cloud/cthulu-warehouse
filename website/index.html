@@ -4,12 +4,12 @@
     <script>document.documentElement.classList.add("js");</script>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>CUTHULU: Open-source warehouse inventory</title>
+    <title>Free Warehouse Inventory Software | CUTHULU</title>
     <meta
       name="description"
-      content="CUTHULU is free, local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels. No subscription."
+      content="CUTHULU is free open-source warehouse inventory for Windows and Linux: barcode scanning, bilingual English/Arabic stock, printable labels, and a local encrypted vault. No subscription."
     />
-    <meta name="robots" content="index, follow" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <link rel="canonical" href="https://cuthulu.site/" />
     <link rel="alternate" hreflang="en" href="https://cuthulu.site/" />
     <link rel="alternate" hreflang="ar" href="https://cuthulu.site/ar/" />
@@ -19,21 +19,26 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="ar_SA" />
     <meta property="og:url" content="https://cuthulu.site/" />
-    <meta property="og:title" content="CUTHULU: Open-source warehouse inventory" />
+    <meta property="og:title" content="Free Warehouse Inventory Software | CUTHULU" />
     <meta
       property="og:description"
-      content="Free local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels. No subscription."
+      content="Open-source barcode warehouse inventory with a local encrypted vault, bilingual stock, and printable labels. Free for Windows and Linux."
     />
     <meta property="og:image" content="https://cuthulu.site/assets/warehouse-hero.jpg" />
+    <meta property="og:image:width" content="2400" />
+    <meta property="og:image:height" content="1600" />
     <meta property="og:image:alt" content="Warehouse aisle representing CUTHULU local inventory control" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CUTHULU: Open-source warehouse inventory" />
+    <meta name="twitter:title" content="Free Warehouse Inventory Software | CUTHULU" />
     <meta
       name="twitter:description"
-      content="Free local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels."
+      content="Open-source barcode warehouse inventory with a local encrypted vault, bilingual stock, and printable labels."
     />
     <meta name="twitter:image" content="https://cuthulu.site/assets/warehouse-hero.jpg" />
+    <meta name="twitter:image:alt" content="Warehouse aisle representing CUTHULU local inventory control" />
     <meta name="theme-color" content="#1f6f9f" />
+    <link rel="icon" href="/assets/cthulu-mark-256.png" type="image/png" sizes="256x256" />
+    <link rel="apple-touch-icon" href="/assets/cthulu-mark-256.png" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -43,32 +48,134 @@
             "@id": "https://cuthulu.site/#organization",
             "name": "CUTHULU",
             "url": "https://cuthulu.site/",
-            "logo": "https://cuthulu.site/assets/cthulu-mark.png"
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://cuthulu.site/assets/cthulu-mark.png",
+              "width": 1024,
+              "height": 1024
+            },
+            "sameAs": [
+              "https://github.com/qalqaissiw-cloud/cthulu-warehouse"
+            ]
           },
           {
             "@type": "WebSite",
             "@id": "https://cuthulu.site/#website",
             "url": "https://cuthulu.site/",
             "name": "CUTHULU",
+            "description": "Free open-source warehouse inventory software with barcode scanning and a local encrypted vault.",
             "inLanguage": ["en", "ar"],
             "publisher": { "@id": "https://cuthulu.site/#organization" }
+          },
+          {
+            "@type": "WebPage",
+            "@id": "https://cuthulu.site/#webpage",
+            "url": "https://cuthulu.site/",
+            "name": "Free Warehouse Inventory Software | CUTHULU",
+            "isPartOf": { "@id": "https://cuthulu.site/#website" },
+            "about": { "@id": "https://cuthulu.site/#app" },
+            "description": "CUTHULU is free open-source warehouse inventory for Windows and Linux with barcode scanning, bilingual stock, and a local encrypted vault.",
+            "inLanguage": "en",
+            "primaryImageOfPage": {
+              "@type": "ImageObject",
+              "url": "https://cuthulu.site/assets/warehouse-hero.jpg",
+              "width": 2400,
+              "height": 1600
+            }
           },
           {
             "@type": "SoftwareApplication",
             "@id": "https://cuthulu.site/#app",
             "name": "CUTHULU Warehouse",
+            "alternateName": ["CUTHULU", "Cthulu Warehouse"],
             "applicationCategory": "BusinessApplication",
+            "applicationSubCategory": "InventoryManagement",
             "operatingSystem": "Windows, Linux",
+            "softwareVersion": "1.5.0",
+            "downloadUrl": "https://cuthulu.site/#get",
+            "installUrl": "https://cuthulu.site/docs/",
+            "softwareHelp": "https://cuthulu.site/docs/",
+            "license": "https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/LICENSE",
+            "isAccessibleForFree": true,
             "offers": {
               "@type": "Offer",
               "price": "0",
               "priceCurrency": "USD"
             },
-            "description": "Free, local barcode warehouse inventory with an encrypted vault, bilingual stock, and printable labels.",
-            "inLanguage": "en",
+            "description": "Free, local barcode warehouse inventory with an encrypted vault, bilingual English/Arabic stock, printable Code128 labels, and LAN phone scan.",
+            "featureList": [
+              "Barcode / wedge scanner In and Out",
+              "Local AES-GCM encrypted vault",
+              "Bilingual English and Arabic stock names",
+              "Printable Code128 SKU labels",
+              "Windows and Linux installs",
+              "LAN phone scan helper"
+            ],
+            "inLanguage": ["en", "ar"],
             "url": "https://cuthulu.site/",
-            "image": "https://cuthulu.site/assets/app-dashboard.jpg",
-            "author": { "@id": "https://cuthulu.site/#organization" }
+            "image": [
+              "https://cuthulu.site/assets/app-dashboard.jpg",
+              "https://cuthulu.site/assets/app-inventory.jpg",
+              "https://cuthulu.site/assets/app-label.jpg"
+            ],
+            "screenshot": "https://cuthulu.site/assets/app-dashboard.jpg",
+            "author": { "@id": "https://cuthulu.site/#organization" },
+            "publisher": { "@id": "https://cuthulu.site/#organization" },
+            "sameAs": "https://github.com/qalqaissiw-cloud/cthulu-warehouse"
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://cuthulu.site/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Is CUTHULU free warehouse inventory software?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. CUTHULU is MIT-licensed open source with no subscription. Windows and Linux downloads are free."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does CUTHULU work offline without a cloud account?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Stock lives in a local encrypted vault on your PC. No CUTHULU cloud account is required. Optional LAN mode stays on your network."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does CUTHULU support barcode scanners?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. It is built for wedge / USB barcode scanners that type like a keyboard, plus printable Code128 SKU labels and a phone scan helper on the same LAN."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Which operating systems does CUTHULU support?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Windows (installer) and Linux (tarball or clone from GitHub and run from source)."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does CUTHULU support Arabic and English inventory?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. The app and marketing site are bilingual. Stock names and the UI support English and Arabic."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I back up CUTHULU inventory data?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Copy the vault file and the attachments folder. On Windows the vault is under %LOCALAPPDATA%/Cthulu/; on Linux under ~/.local/share/cthulu/. See Docs for recovery limits."
+                }
+              }
+            ]
           }
         ]
       }
@@ -79,7 +186,7 @@
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=17" />
+    <link rel="stylesheet" href="/styles.css?v=18" />
     <style id="cthulu-critical">
 /* Cthulu marketing — cinematic full-bleed, monument-inspired */
 
@@ -1799,7 +1906,7 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
             <li class="reveal" data-reveal>
               <h3>Where the vault lives</h3>
               <p>Stock lives in an encrypted file on the PC (plus an attachments folder).</p>
-              <p class="tech">Windows: %LOCALAPPDATA%\Cthulu\warehouse.db.enc</p>
+              <p class="tech">Windows: %LOCALAPPDATA%/Cthulu/warehouse.db.enc</p>
               <p class="tech">Linux: ~/.local/share/cthulu/warehouse.db.enc</p>
             </li>
             <li class="reveal" data-reveal>
@@ -1820,6 +1927,43 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
             </li>
           </ul>
           <p class="meta-line reveal" data-reveal style="margin-top:1.25rem"><a href="/docs/">Docs</a> · <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY.md</a></p>
+        </div>
+      </section>
+
+
+      <section class="faq" id="faq" aria-labelledby="faq-heading">
+        <div class="faq__inner">
+          <p class="eyebrow reveal" data-reveal>FAQ</p>
+          <h2 class="display display--md reveal" data-reveal id="faq-heading">Common questions</h2>
+          <p class="lede reveal" data-reveal>
+            Straight answers about what CUTHULU is — and is not.
+          </p>
+          <div class="faq__list">
+            <details class="reveal" data-reveal>
+              <summary>Is CUTHULU free warehouse inventory software?</summary>
+              <p>Yes. MIT-licensed open source with no subscription. Windows and Linux downloads are free.</p>
+            </details>
+            <details class="reveal" data-reveal>
+              <summary>Does it work offline without a cloud account?</summary>
+              <p>Yes. Stock lives in a local encrypted vault on your PC. No CUTHULU cloud account is required. Optional LAN mode stays on your network.</p>
+            </details>
+            <details class="reveal" data-reveal>
+              <summary>Does it support barcode scanners?</summary>
+              <p>Built for wedge / USB scanners that type like a keyboard, plus printable Code128 SKU labels and a phone scan helper on the same LAN.</p>
+            </details>
+            <details class="reveal" data-reveal>
+              <summary>Windows and Linux?</summary>
+              <p>Windows installer and Linux tarball, or clone from GitHub and run from source on Linux.</p>
+            </details>
+            <details class="reveal" data-reveal>
+              <summary>Arabic and English inventory?</summary>
+              <p>Yes. The app and site are bilingual. Stock names and the UI support English and Arabic.</p>
+            </details>
+            <details class="reveal" data-reveal>
+              <summary>How do I back up inventory data?</summary>
+              <p>Copy the vault file and the attachments folder. Paths and recovery limits are in <a href="/docs/">Docs</a>.</p>
+            </details>
+          </div>
         </div>
       </section>
 
@@ -1872,12 +2016,13 @@ html.js .reveal.is-in { opacity: 1; transform: translate3d(0, 0, 0); }
           <a href="/docs/">Docs</a>
           <a href="/privacy/">Privacy</a>
           <a href="/changelog/">Changelog</a>
+          <a href="/#faq">FAQ</a>
           <a href="/support/">Support</a>
         </p>
         <p class="foot__note">Independent project by Qais Alqaissi. Encryption and “local vault” details are described in <a href="/docs/">Docs</a> / <a href="https://github.com/qalqaissiw-cloud/cthulu-warehouse/blob/main/SECURITY.md">SECURITY.md</a> — not an independent audit.</p>
       </div>
     </footer>
 
-    <script src="/main.js?v=17" defer></script>
+    <script src="/main.js?v=18" defer></script>
   </body>
 </html>

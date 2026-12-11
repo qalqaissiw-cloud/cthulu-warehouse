@@ -3,17 +3,92 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>CUTHULU Docs</title>
-    <meta name="description" content="Install CUTHULU on Windows or Linux, verify downloads, and read vault backup and encryption limits." />
+    <title>Install CUTHULU — Windows & Linux Docs</title>
+    <meta name="description" content="Install free open-source CUTHULU warehouse inventory on Windows or Linux, verify SHA-256 downloads, and back up the local encrypted vault." />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <link rel="canonical" href="https://cuthulu.site/docs/" />
-    <meta name="robots" content="index, follow" />
+    <link rel="alternate" hreflang="en" href="https://cuthulu.site/docs/" />
+    <link rel="alternate" hreflang="ar" href="https://cuthulu.site/ar/docs/" />
+    <link rel="alternate" hreflang="x-default" href="https://cuthulu.site/docs/" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="CUTHULU" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="ar_SA" />
+    <meta property="og:url" content="https://cuthulu.site/docs/" />
+    <meta property="og:title" content="Install CUTHULU — Windows & Linux Docs" />
+    <meta property="og:description" content="Install free open-source CUTHULU warehouse inventory on Windows or Linux, verify SHA-256 downloads, and back up the local encrypted vault." />
+    <meta property="og:image" content="https://cuthulu.site/assets/warehouse-hero.jpg" />
+    <meta property="og:image:width" content="2400" />
+    <meta property="og:image:height" content="1600" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Install CUTHULU — Windows & Linux Docs" />
+    <meta name="twitter:description" content="Install free open-source CUTHULU warehouse inventory on Windows or Linux, verify SHA-256 downloads, and back up the local encrypted vault." />
+    <meta name="twitter:image" content="https://cuthulu.site/assets/warehouse-hero.jpg" />
+    <meta name="theme-color" content="#1f6f9f" />
+    <link rel="icon" href="/assets/cthulu-mark-256.png" type="image/png" sizes="256x256" />
+    <link rel="apple-touch-icon" href="/assets/cthulu-mark-256.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": "https://cuthulu.site/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Docs",
+            "item": "https://cuthulu.site/docs/"
+          }
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "HowTo",
+        "name": "Install CUTHULU warehouse inventory on Windows",
+        "description": "Download, verify, and install free open-source CUTHULU warehouse inventory on Windows.",
+        "totalTime": "PT10M",
+        "tool": [
+          { "@type": "HowToTool", "name": "Windows PC" },
+          { "@type": "HowToTool", "name": "USB barcode scanner (optional)" }
+        ],
+        "step": [
+          {
+            "@type": "HowToStep",
+            "name": "Download the installer",
+            "text": "Download Cthulu-Setup-1.5.0.exe from cuthulu.site or GitHub Releases."
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Verify SHA-256",
+            "text": "Compare the file hash with SHA256SUMS.txt published on the site."
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Run setup",
+            "text": "Run the installer. SmartScreen may warn on unsigned independent builds."
+          },
+          {
+            "@type": "HowToStep",
+            "name": "Launch CUTHULU",
+            "text": "Open the app and land on the scan desk to start inventory."
+          }
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;500;700&family=Ubuntu:ital,wght@0,400;0,500;0,700;1,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/styles.css?v=17" />
+    <link rel="stylesheet" href="/styles.css?v=18" />
   </head>
   <body>
     <a class="skip" href="#content">Skip to content</a>
@@ -30,8 +105,8 @@
       </nav>
     </header>
     <main id="content" class="page">
-      <h1>Documentation</h1>
-      <p>CUTHULU is MIT-licensed open source. Install it, verify downloads, and understand the local vault.</p>
+      <h1>Install CUTHULU warehouse inventory</h1>
+      <p>CUTHULU is MIT-licensed open-source warehouse inventory. Install it on Windows or Linux, verify downloads, and understand the local vault.</p>
 
       <h2>Install walkthrough</h2>
 
@@ -99,6 +174,6 @@ python3 app.py --brand cthulu</code></pre>
         <p class="foot__note">Independent project by Qais Alqaissi — not a company product.</p>
       </div>
     </footer>
-    <script src="/main.js?v=17" defer></script>
+    <script src="/main.js?v=18" defer></script>
   </body>
 </html>

@@ -738,6 +738,51 @@ code {
   color: var(--ink);
 }
 
+
+/* —— FAQ —— */
+.faq {
+  background: var(--bg);
+  border-block: 1px solid var(--line);
+  padding: clamp(3rem, 6vw, 4.5rem) var(--pad);
+}
+
+.faq__inner {
+  width: min(100%, 46rem);
+  margin: 0 auto;
+}
+
+.faq__inner .lede {
+  margin-bottom: 1.25rem;
+}
+
+.faq__list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.faq__list details {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 0.85rem 1rem;
+}
+
+.faq__list summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.faq__list details[open] summary {
+  margin-bottom: 0.45rem;
+}
+
+.faq__list details p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.98rem;
+  line-height: 1.55;
+}
+
 /* —— Trust —— */
 .trust {
   background: var(--surface);
